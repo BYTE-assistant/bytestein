@@ -36,3 +36,6 @@ body.light input::placeholder { color: rgba(43,47,54,.5); }
   background: #141519; transition: opacity .6s; z-index: 20; }
 .boot.gone { opacity: 0; pointer-events: none; }
 body.in-xr .hud { display: none; }
+.card label { display: grid; gap: 6px; font: 500 13px Inter, system-ui; opacity: .9; }
+.card label input { width: 100%; box-sizing: border-box; font-size: 16px; }
+.card .error { color: #ff9b8f; min-height: 1em; opacity: 1; }

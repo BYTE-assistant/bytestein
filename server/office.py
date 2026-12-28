@@ -381,6 +381,9 @@ def create_pptx(spec: dict) -> dict:
             if sd.get("subtitle"):
                 text(s, Inches(0.9), Inches(3.8), Inches(11.5), Inches(1), sd["subtitle"], 20, th["muted"])
         elif lay == "quote":
+            by = re.search(r'["“”]\s*[–—-]\s*([^"“”]+?)\s*["“”]?$', str(sd.get("quote", "")).strip())
+            if by and not sd.get("attribution"):  # attribution written inside the quote: "… odds." – All Might
+                sd = {**sd, "attribution": by.group(1), "quote": str(sd["quote"]).strip()[: by.start() + 1]}
             text(s, Inches(1.4), Inches(1.6), Inches(10.5), Inches(3.2), f"“{str(sd.get('quote', '')).strip().strip('\"“”').strip()}”", 34, th["title"], False,
                  PP_ALIGN.LEFT, MSO_ANCHOR.MIDDLE)
             if sd.get("attribution"):

@@ -32,6 +32,27 @@ class Ctx:
         return int(self.device.get("tzOffsetMinutes") or 0)
 
 
+def _nums(text: str) -> set[float]:
+    return {float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", str(text))}
+
+
+def figures_from_user(slides: list, user_text: str) -> bool:
+    """True when every number on the deck's chart and stats slides is one the user said. A number elsewhere in the
+    request (such as "5 slides") doesn't count: the figures themselves must come from the user or a web search."""
+    said = _nums(user_text)
+    shown: set[float] = set()
+    for s in slides:
+        if not isinstance(s, dict):
+            continue
+        if s.get("layout") == "chart":
+            for se in (s.get("chart") or {}).get("series", []) or []:
+                shown |= {float(v) for v in se.get("values", []) or [] if isinstance(v, (int, float))}
+        if s.get("layout") == "stats":
+            for st in s.get("stats", []) or []:
+                shown |= _nums(st.get("value", ""))
+    return bool(shown) and shown <= said
+
+
 PENDING: dict[str, dict] = {}  # confirmation_id -> {tool, input, summary}
 
 S = lambda **props: props  # noqa: E731 (schema shorthand)
@@ -265,7 +286,7 @@ async def _dispatch(name: str, i: dict, ctx: Ctx):
         return await services.send_draft(i["provider"], i["draft_id"])
     if name == "create_presentation":
         figure_slides = [s.get("title", "") for s in i.get("slides", []) if isinstance(s, dict) and s.get("layout") in ("chart", "stats")]
-        if figure_slides and not ctx.searched and not re.search(r"\d", ctx.user_text):
+        if figure_slides and not ctx.searched and not figures_from_user(i.get("slides", []), ctx.user_text):
             return ("Error: nothing was created. Chart and stats slides need real figures, but the user gave none and no web search ran this turn "
                     f"(slides: {', '.join(figure_slides)}). Never invent numbers. Search for the real figures first, "
                     "or use other layouts (bullets, two_column, timeline, quote, table) and call create_presentation again.")

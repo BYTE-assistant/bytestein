@@ -1,5 +1,9 @@
 // Authenticated API client. The pairing key is kept on the headset and sent as a header (never in URLs).
+import { localApi } from './local.js';
 const KEY = 'bytestein.key';
+let local = false; // headset-only mode: the headset does the server's work itself (local.js)
+export function setLocalMode(v) { local = v; }
+export const isLocal = () => local;
 
 export function getKey() { return localStorage.getItem(KEY) || ''; }
 export function setKey(k) { localStorage.setItem(KEY, k); }
@@ -9,6 +13,10 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = 'GET', body, form, signal, raw = false } = {}) {
+  if (local) {
+    try { return await localApi(path, { method, body, form, raw }); }
+    catch (e) { throw new ApiError(e.status || 500, e.body || { detail: e.message }); }
+  }
   const headers = { 'X-Bytestein-Key': getKey() };
   let payload;
   if (form) payload = form;

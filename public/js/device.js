@@ -46,8 +46,8 @@ async function lookupName() {
   try {
     let label;
     try { ({ label } = await get(`/api/location/reverse?lat=${L.lat}&lon=${L.lon}`)); } catch (e) {
-      if (!state.preview) throw e;
-      // preview without a server: ask OpenStreetMap directly
+      if (!state.local) throw e;
+      // headset-only mode: ask OpenStreetMap directly
       const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${L.lat.toFixed(4)}&lon=${L.lon.toFixed(4)}&format=jsonv2&zoom=10&accept-language=en`);
       const a = (await r.json()).address || {};
       label = [a.city || a.town || a.village || a.county || a.state, a.country].filter(Boolean).join(', ');

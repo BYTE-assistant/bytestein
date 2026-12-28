@@ -31,6 +31,18 @@
     </form>
   </div>
 
+  <div id="keysSetup" class="modal" hidden>
+    <form id="keysForm" class="card" autocomplete="off">
+      <h2>Your BYTESTEIN keys</h2>
+      <p>BYTESTEIN runs on this headset. Your keys are saved only in this headset’s browser and sent only to Groq and Fish Audio.</p>
+      <label>Groq API key (brain and hearing)<input id="kGroq" type="password" placeholder="gsk_…" spellcheck="false" autocapitalize="off"></label>
+      <label>Fish Audio API key (voice)<input id="kFish" type="password" placeholder="optional" spellcheck="false" autocapitalize="off"></label>
+      <label>Fish Audio voice code<input id="kVoice" placeholder="the code after fish.audio/m/" spellcheck="false" autocapitalize="off"></label>
+      <p id="keysError" class="error"></p>
+      <div class="row"><button type="button" class="pill ghost" id="keysLater">Later</button><button class="pill" type="submit">Save</button></div>
+    </form>
+  </div>
+
   <div id="textPrompt" class="modal" hidden>
     <form id="textPromptForm" class="card">
       <h2 id="textPromptTitle">Enter value</h2>

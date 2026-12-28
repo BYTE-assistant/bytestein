@@ -42,7 +42,8 @@ async def transcribe(audio: bytes, filename: str = "speech.wav", language: str =
 
 
 async def _openai_style(url: str, key: str, model: str, audio: bytes, filename: str, language: str) -> str:
-    data = {"model": model, "response_format": "json", "temperature": "0"}
+    data = {"model": model, "response_format": "json", "temperature": "0",
+            "prompt": "Good morning, Bytestein. Goodnight, Bytestein."}  # spells the assistant's name right
     if language:
         data["language"] = language
     async with httpx.AsyncClient(timeout=60) as c:

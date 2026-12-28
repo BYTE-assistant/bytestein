@@ -337,3 +337,25 @@ def test_ai_usage_reads_provider_headers():
                                "x-ratelimit-reset-requests": "10h19m12s", "x-ratelimit-reset-tokens": "690ms"})
     s = client.get("/api/usage", headers=H).json()
     assert s["known"] and s["requestsLeft"] == 57 and s["requestsLimit"] == 100 and 37100 < s["requestsResetIn"] <= 37152
+
+
+def test_chart_numbers_must_come_from_the_user():
+    from server.tools import figures_from_user
+    chart = [{"layout": "chart", "chart": {"series": [{"values": [30, 25, 20, 25]}]}}]
+    assert not figures_from_user(chart, "Make me a PowerPoint about My Hero Academia with 5 slides.")  # "5 slides" isn't data
+    assert figures_from_user(chart, "Quirk types: emitter 30, transformation 25, mutant 20, other 25")
+    assert figures_from_user([{"layout": "stats", "stats": [{"value": "1,295"}]}], "my total is 1,295")
+
+
+def test_headset_brain_matches_the_server():
+    """public/js/brain-data.js (used when BYTESTEIN runs on the headset alone) must be regenerated after brain changes."""
+    import json
+    import pathlib
+    import subprocess
+    import sys
+    path = pathlib.Path(__file__).resolve().parent.parent / "public" / "js" / "brain-data.js"
+    before = path.read_text()
+    subprocess.run([sys.executable, "-m", "scripts.export_brain"], cwd=path.parents[2], check=True, capture_output=True)
+    assert path.read_text() == before, "run: python -m scripts.export_brain"
+    data = json.loads(before.split("export default ", 1)[1].rstrip().rstrip(";"))
+    assert "Mahdi Sir" in data["systemPrompt"] and {t["function"]["name"] for t in data["tools"]} >= {"create_presentation", "remember", "set_reminder"}

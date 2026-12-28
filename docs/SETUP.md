@@ -1,5 +1,25 @@
 # BYTESTEIN setup guide: API keys, voice and installing on Quest
 
+## 0. Quickest: on the headset alone, no computer
+
+1. On the Quest, open **Quest Browser** and go to **https://byte-assistant.github.io/bytestein/**.
+2. A form asks for your keys. Paste your **Groq** key, and optionally your **Fish Audio** key and voice code
+   (the whole `fish.audio/m/...` address works too). They're saved only in this headset's browser and sent
+   only to Groq and Fish Audio. Change or remove them any time in **Settings → Keys**.
+3. Allow the microphone and location, press **Enter Mixed Reality**, and say **"Good morning, Bytestein."**
+
+This runs the brain, hearing, voice, "what's in front of me?", PowerPoint, Word and Excel, memory, reminders
+and files on the headset. Gmail, Outlook, calendars, Canva, PDF reading and Excel charts need the server below,
+because their sign-ins need a private server.
+
+**Controllers:** point and pull the trigger, or touch a panel with the controller tip or your fingertip. Squeeze
+the grip on a panel to move it (thumbstick: nearer or farther). Squeeze the grip on empty space to bring the
+dashboard in front of you. **Settings → Display → Reset layout** puts every panel back.
+
+---
+
+## With the server (everything, including mail and calendars)
+
 Every key goes into **`.env` on the server** (copy `.env.example`). The headset never receives a key. It only
 holds the pairing key you type once.
 

@@ -82,8 +82,7 @@ export function buildDashboard(actions) {
 
       const m = state.mic;
       let label = 'MIC ACTIVE', dot = T.ok;
-      if (state.preview) { label = 'MIC OFF · PREVIEW'; dot = T.textFaint; }
-      else if (m.available === false) { label = m.error === 'denied' ? 'MIC BLOCKED' : 'NO MICROPHONE'; dot = T.bad; }
+      if (m.available === false) { label = m.error === 'denied' ? 'MIC BLOCKED' : 'NO MICROPHONE'; dot = T.bad; }
       else if (!m.active) { label = 'TAP TO ENABLE MIC'; dot = T.textFaint; }
       else if (prefs.micMuted) { label = 'MIC MUTED'; dot = T.bad; }
       ctx.beginPath();
@@ -157,6 +156,15 @@ export function buildDashboard(actions) {
         bar(84, U.requestsLeft / Math.max(1, U.requestsLimit));
         const reset = U.requestsResetIn ? ` · full again in ${fmtDur(U.requestsResetIn)}` : '';
         text(ctx, `This minute: ${fmtK(U.tokensLeft)} of ${fmtK(U.tokensLimit)} tokens${reset}`, 33, 104, { size: 10.5, color: T.textDim, maxWidth: 283 });
+      } else if (U?.counted) {
+        // headset-only mode: Groq doesn't show web pages its own count, so this is what this headset sent today
+        text(ctx, U.provider, R, 50, { size: 11.5, weight: 500, color: T.textFaint, align: 'right' });
+        let x = 33;
+        x += text(ctx, String(U.used), x, 75, { size: 17, weight: 700, color: T.text });
+        text(ctx, U.dailyLimit ? ` of ${U.dailyLimit} requests used today` : ' requests today', x, 75, { size: 13.5, weight: 500, color: T.text });
+        if (U.dailyLimit) bar(84, Math.max(0, 1 - U.used / U.dailyLimit));
+        text(ctx, U.limitedRecently ? 'Limit reached · try again in a minute' : 'Counted on this headset · free plan limit', 33, 104,
+          { size: 10.5, color: U.limitedRecently ? T.warn : T.textDim, maxWidth: 283 });
       } else {
         text(ctx, U?.offline ? 'Server not connected' : 'Shows after the first answer', 33, 76, { size: 13.5, color: T.textDim });
       }
