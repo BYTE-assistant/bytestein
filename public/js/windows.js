@@ -371,7 +371,7 @@ export class Windows {
       pillButton(ctx, T, p, 'rc', 24, y, 200, 32, 'Recenter in front of me', () => this.h.recenter(), { size: 12 });
       pillButton(ctx, T, p, 'rl', 234, y, 170, 32, 'Reset layout', () => this.h.resetLayout(), { size: 12 });
       y += 46;
-      y = this.para(ctx, T, p, 'Controllers: point and pull the trigger, or touch a panel with the controller tip or your fingertip. Squeeze the grip on a panel to pick it up and move it (thumbstick: closer or farther). Squeeze the grip on empty space to bring the dashboard in front of you.', y, { size: 12 });
+      y = this.para(ctx, T, p, 'Controllers: point and pull the trigger, or touch a panel with the controller tip or your fingertip. Hold the grip on a panel for half a second to pick it up and move it (thumbstick: closer or farther); a quick squeeze never moves anything. Squeeze the grip on empty space to bring the dashboard in front of you.', y, { size: 12 });
     } else if (tab === 'device') {
       const info = deviceInfo(), xr = state.xr, B = state.battery;
       kv('Headset', info.model);

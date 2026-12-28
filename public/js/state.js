@@ -18,7 +18,7 @@ const defaults = {
 function loadPrefs() {
   let p;
   try { p = { ...defaults, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { p = { ...defaults }; }
-  if ((p.layoutV || 0) < 3) { p.followMe = true; p.layoutV = 3; } // follows you again, now keeping its neat layout
+  if ((p.layoutV || 0) < 4) { p.followMe = true; p.moved = {}; p.layoutV = 4; } // follows you; panels moved by accident go back
   return p;
 }
 
