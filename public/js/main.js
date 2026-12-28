@@ -15,6 +15,7 @@ import { get, post, getKey, setKey, ApiError, setLocalMode } from './api.js';
 import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash } from './local.js';
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
 import { initToday } from './today.js';
+import * as todos from './todos.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -189,6 +190,7 @@ function start() {
     toggleMic: () => toggleMic(),
     togglePassthrough: () => (state.xr.active ? renderer.xr.getSession()?.end() : enterXR()),
     openWindow: (id, params) => openWindow(id, params),
+    toggleTodo: (id) => todos.toggle(id),
     micSpectrum: () => voice?.micSpectrum(),
   };
   panels = buildDashboard(actions);
@@ -210,6 +212,7 @@ function start() {
     recenter: () => recenter(),
     relayout: () => layout(),
     resetLayout: () => resetLayout(),
+    todos,
     promptText,
     dictate,
     upload,
@@ -249,6 +252,7 @@ function start() {
   on('weather', () => dirty('screen'));
   on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon); });
   on('messages', () => dirty('messages'));
+  on('todos', () => { dirty('messages'); if (windows.view === 'todos') windows.refresh(); });
   on('xr', () => dirty('passthrough'));
   on('camera', () => dirty('passthrough'));
   on('caption', () => dirty('caption'));

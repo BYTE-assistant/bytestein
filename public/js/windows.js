@@ -93,7 +93,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -389,6 +389,31 @@ export class Windows {
   }
 
   // ------------------------------------------------------------ Messages
+  // ------------------------------------------------------------ Today's to-do list
+  v_todos(ctx, T, p) {
+    const T2 = this.h.todos, all = T2.list();
+    let y = 6;
+    const bw = (p.w - 48 - 10) / 2;
+    pillButton(ctx, T, p, 'tadd', 24, y, bw, 34, '+ Add item', () => this.h.promptText('New to-do item', '', (v) => { if (v) T2.add(v); }), { active: true, size: 13 });
+    pillButton(ctx, T, p, 'tclr', 34 + bw, y, bw, 34, 'Clear ticked', () => T2.clearDone(), { size: 13 });
+    y += 48;
+    if (!all.length) return this.para(ctx, T, p, 'Your list is empty. Say “Byte, add call the bank to my list”, or press + Add item.', y);
+    all.forEach((t) => {
+      const h = 44, hov = p.region('tt-' + t.id, 14, y, p.w - 74, h, () => T2.toggle(t.id));
+      if (hov) { roundRectPath(ctx, 14, y, p.w - 28, h, 14); ctx.fillStyle = T.hover; ctx.fill(); }
+      ctx.beginPath(); ctx.arc(38, y + h / 2, 10, 0, Math.PI * 2);
+      ctx.lineWidth = 1.8; ctx.strokeStyle = t.done ? T.ok : T.text; ctx.stroke();
+      if (t.done) { ctx.fillStyle = T.ok; ctx.fill(); icon(ctx, 'check', 30.5, y + h / 2 - 7.5, 15, '#ffffff', 3); }
+      text(ctx, t.text, 60, y + h / 2 + 5, { size: 15, weight: 500, color: t.done ? T.textFaint : T.text, maxWidth: p.w - 140 });
+      if (t.done) { ctx.font = '500 15px Inter'; ctx.fillStyle = T.textFaint; ctx.fillRect(60, y + h / 2, Math.min(ctx.measureText(t.text).width, p.w - 140), 1.3); }
+      const dh = p.region('td-' + t.id, p.w - 58, y + 6, 32, 32, () => T2.remove(t.id));
+      icon(ctx, 'trash-2', p.w - 52, y + h / 2 - 10, 20, dh ? T.bad : T.textFaint, 1.7);
+      y += h + 4;
+    });
+    y += 6;
+    return this.para(ctx, T, p, 'Touch an item to tick it. Ticked items disappear tomorrow. By voice: “add … to my list”, “tick off …”, “what’s on my list?”.', y, { size: 12 });
+  }
+
   v_messages(ctx, T, p) {
     let y = 6;
     const bw = (p.w - 48 - 20) / 3;

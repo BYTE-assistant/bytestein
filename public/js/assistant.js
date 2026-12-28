@@ -3,6 +3,7 @@ import { state, set, prefs, savePrefs } from './state.js';
 import { post, get } from './api.js';
 import { deviceContext, captureFrame } from './device.js';
 import { openCommand, findApp } from './apps.js';
+import * as todos from './todos.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
 const W = '(?:(?:byte|bite|bight|bye|by|buy)[\\s-]*(?:stein|steen|stine|styne|stain|dine|tine|dein)|bytestein|bitestein|bytesdine|byte|bite|bight|bytes)';
@@ -65,10 +66,49 @@ export class Assistant {
       return;
     }
     if (RE.stop.test(command)) { this.voice.stopSpeaking(); return; }
+    if (await this.todoCommand(command)) return; // instant: no AI round trip
     const name = openCommand(command);
     const app = name && findApp(name);
     if (app) return this.openApp(app, command); // instant: no AI round trip
     await this.send(command, { look: RE.look.test(command) });
+  }
+
+  /** "Add buy milk to my list", "tick off milk", "what's on my to-do list"… Returns false if it isn't a to-do command. */
+  async todoCommand(command) {
+    const c = todos.parse(command);
+    if (!c) return false;
+    const say = async (line) => { this.caption(line); await this.voice.speak(line); };
+    if (c.kind === 'add') {
+      const t = todos.add(c.text);
+      if (!t) return false;
+      this.caption(command, 'user');
+      await say(`Added “${t.text}” to your list, ${this.title}.`);
+      return true;
+    }
+    if (c.kind === 'done' || c.kind === 'remove') {
+      const t = todos.find(c.text, { open: c.kind === 'done' });
+      if (!t) return false; // e.g. "check the weather": not about the list, so the AI answers it
+      this.caption(command, 'user');
+      if (c.kind === 'done') todos.toggle(t.id); else todos.remove(t.id);
+      const left = todos.list().filter((x) => !x.done).length;
+      await say(c.kind === 'done'
+        ? (left ? `Done: ${t.text}. ${left} left, ${this.title}.` : `Done: ${t.text}. That's everything for today, ${this.title}!`)
+        : `Removed “${t.text}”.`);
+      return true;
+    }
+    this.caption(command, 'user');
+    if (c.kind === 'clear') {
+      todos.clearDone();
+      const left = todos.list().length;
+      await say(left ? `Cleared the ticked items. ${left} still to do.` : `Your list is clear, ${this.title}.`);
+      return true;
+    }
+    // read
+    this.ui.openWindow('todos');
+    const open = todos.list().filter((x) => !x.done);
+    await say(open.length ? `You have ${open.length} thing${open.length === 1 ? '' : 's'} to do, ${this.title}: ${open.map((t) => t.text).join('; ')}.`
+      : `Nothing left on your list today, ${this.title}.`);
+    return true;
   }
 
   /** "Open YouTube": BYTESTEIN sections open in the dashboard; web apps open in a Quest Browser tab. */
@@ -198,6 +238,12 @@ export class Assistant {
       const [r] = await Promise.all([post('/api/briefing', { device: deviceContext() }), speaking]);
       if (!prefs.voiceOnly) this.ui.openWindow('briefing', { data: r.data });
       await this.handle({ ...r, cards: [] });
+      const open = todos.list().filter((t) => !t.done); // today's to-do list, kept on this headset
+      if (open.length) {
+        const line = `On your to-do list: ${open.slice(0, 5).map((t) => t.text).join('; ')}${open.length > 5 ? `, and ${open.length - 5} more` : ''}.`;
+        this.caption(line);
+        await this.voice.speak(line);
+      }
     } catch (e) {
       set({ assistant: 'listening' });
       const msg = e.status === 401 ? 'The headset is not paired with the server.' : `I couldn't prepare the briefing: ${e.message}`;

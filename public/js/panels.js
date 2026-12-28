@@ -220,25 +220,34 @@ export function buildDashboard(actions) {
     },
   });
 
-  // ---------------- F. messages ----------------
+  // ---------------- F. today's to-do list (in place of messages) ----------------
   mk('messages', {
     draw(ctx, T, p) {
-      p.region('msg', 0, 0, p.w, p.h, () => actions.openWindow('messages'));
-      if (p.hover === 'msg') { roundRectPath(ctx, 2, 2, p.w - 4, p.h - 4, p.r); ctx.fillStyle = T.hover; ctx.fill(); }
-      messageBubble(ctx, 29, 30, 42, 42, T.bubbleFill, T.bubbleDots);
-      text(ctx, 'MESSAGES', 88, 47, { size: 18, weight: 600, color: T.text, spacing: 0.3 });
-      const M = state.messages;
-      let line, preview = '';
-      if (!M) line = 'Checking…';
-      else if (M.error) line = 'Mail unavailable';
-      else if (!M.connected?.length) { line = 'No mail connected'; preview = 'Connect Gmail or Outlook in Settings'; }
-      else {
-        line = M.unread === 0 ? 'No new messages' : `${M.unread} new message${M.unread === 1 ? '' : 's'}`;
-        if (M.latest) preview = `${(M.latest.from || '').replace(/<.*>/, '').trim()}: ${M.latest.subject}`;
+      const all = state.todos || [], open = all.filter((t) => !t.done);
+      // header row opens the full list
+      const hh = p.region('todo-open', 0, 0, p.w, 44, () => actions.openWindow('todos'));
+      if (hh) { roundRectPath(ctx, 6, 6, p.w - 12, 38, 18); ctx.fillStyle = T.hover; ctx.fill(); }
+      icon(ctx, 'list-todo', 24, 13, 24, T.text, 1.9);
+      text(ctx, 'TO-DO TODAY', 58, 32, { size: 15, weight: 600, color: T.text, spacing: 0.4 });
+      text(ctx, all.length ? (open.length ? `${open.length} left` : 'All done') : '', p.w - 52, 32, { size: 12.5, weight: 500, color: open.length ? T.textDim : T.ok, align: 'right' });
+      icon(ctx, 'chevron-right', p.w - 46, 15, 20, T.text, 2);
+      if (!all.length) {
+        text(ctx, 'Nothing yet. Say:', 24, 70, { size: 13, color: T.textDim });
+        text(ctx, '“Byte, add buy milk to my list”', 24, 92, { size: 13, weight: 500, color: T.text, maxWidth: p.w - 40 });
+        return;
       }
-      text(ctx, line, 88, 80, { size: 16, weight: 500, color: T.text, maxWidth: 180 });
-      if (preview) text(ctx, preview, 88, 100, { size: 11, weight: 500, color: T.textDim, maxWidth: 185 });
-      icon(ctx, 'chevron-right', 276, 44, 30, T.text, 2);
+      // two items; touch one to tick it
+      all.slice(0, 2).forEach((t, i) => {
+        const y = 50 + i * 30;
+        const hov = p.region('todo-' + t.id, 12, y, p.w - 24, 28, () => actions.toggleTodo(t.id));
+        if (hov) { roundRectPath(ctx, 12, y, p.w - 24, 28, 14); ctx.fillStyle = T.hover; ctx.fill(); }
+        ctx.beginPath(); ctx.arc(32, y + 14, 8, 0, Math.PI * 2);
+        ctx.lineWidth = 1.6; ctx.strokeStyle = t.done ? T.ok : T.text; ctx.stroke();
+        if (t.done) { ctx.fillStyle = T.ok; ctx.fill(); icon(ctx, 'check', 26, y + 8, 12, '#ffffff', 3); }
+        text(ctx, t.text, 50, y + 19, { size: 13.5, weight: 500, color: t.done ? T.textFaint : T.text, maxWidth: p.w - 72 });
+        if (t.done) { ctx.fillStyle = T.textFaint; ctx.font = '500 13.5px Inter'; ctx.fillRect(50, y + 14, Math.min(ctx.measureText(t.text).width, p.w - 72), 1.2); }
+      });
+      if (all.length > 2) text(ctx, `+${all.length - 2} more`, p.w - 24, 108, { size: 10.5, color: T.textFaint, align: 'right' });
     },
   });
 
