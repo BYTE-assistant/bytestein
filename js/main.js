@@ -1,0 +1,703 @@
+// BYTESTEIN client runtime: scene, WebXR mixed reality, input, render loop.
+import * as THREE from 'three';
+import { THEMES, VFOV, placement } from './glass.js';
+import { loadIcons } from './icons.js';
+import { buildDashboard, LAYOUT } from './panels.js';
+import { ParticleSphere } from './sphere.js';
+import { Globe } from './globe.js';
+import { MicWave } from './wave.js';
+import { buildHeadset } from './headset.js';
+import { Windows } from './windows.js';
+import { Voice } from './voice.js';
+import { Assistant } from './assistant.js';
+import { state, set, prefs, savePrefs, on } from './state.js';
+import { get, post, getKey, setKey, ApiError } from './api.js';
+import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
+import { initToday } from './today.js';
+
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ boot: fonts, icons, pairing
+async function boot() {
+  await Promise.all(['400', '500', '600', '700'].map((w) => document.fonts.load(`${w} 20px Inter`)).concat(document.fonts.load('20px Michroma')));
+  await loadIcons();
+  await ensurePaired();
+  start();
+}
+
+async function ensurePaired() {
+  for (;;) {
+    try {
+      set({ caps: await get('/api/capabilities') });
+      return;
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 401) {
+        console.warn('Server unreachable', e);
+        // No BYTESTEIN server (e.g. the GitHub Pages preview): show the live dashboard without AI, voice or mail.
+        set({ caps: null, preview: true, sleep: false, assistant: 'idle', status: 'PREVIEW · AI, VOICE AND MAIL RUN ON YOUR BYTESTEIN SERVER' });
+        return; // keep running; panels show their own unavailable states
+      }
+      $('boot').classList.add('gone');
+      $('pairing').hidden = false;
+      $('pairError').textContent = getKey() ? 'That key was not accepted.' : e.body?.detail || '';
+      await new Promise((resolve) => {
+        $('pairForm').onsubmit = (ev) => { ev.preventDefault(); setKey($('pairKey').value.trim()); resolve(); };
+      });
+      $('pairing').hidden = true;
+    }
+  }
+}
+window.addEventListener('bytestein:unauthorized', () => { if ($('pairing').hidden) ensurePaired(); });
+
+// ------------------------------------------------------------------ scene
+let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave;
+const raycaster = new THREE.Raycaster();
+const clock = new THREE.Timer();
+
+function makeBackground(light) {
+  // 2D preview only: a softly defocused evening living room like the reference photo.
+  // In the headset the real room (passthrough) is shown instead and this is never drawn.
+  const W = 1280, H = 720;
+  const room = document.createElement('canvas');
+  room.width = W; room.height = H;
+  const g = room.getContext('2d');
+  const lin = (y0, y1, stops) => { const gr = g.createLinearGradient(0, y0, 0, y1); stops.forEach(([o, c]) => gr.addColorStop(o, c)); return gr; };
+  const glow = (x, y, r, c) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, c); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
+  // walls and ceiling
+  g.fillStyle = lin(0, H, [[0, '#5d5146'], [0.18, '#85766a'], [0.62, '#75685c'], [1, '#4a4036']]);
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(255,240,220,0.06)'; g.fillRect(0, 0, W, 140); // ceiling
+  g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, 138, W, 6); // crown moulding shadow
+  // night window with city lights, centre
+  const wx = 560, wy = 175, ww = 270, wh = 265;
+  g.fillStyle = lin(wy, wy + wh, [[0, '#1b2230'], [0.7, '#2a2c35'], [1, '#3b3530']]);
+  g.fillRect(wx, wy, ww, wh);
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 140; k++) {
+    const x = wx + rnd() * ww, y = wy + wh * (0.45 + rnd() * 0.5);
+    g.fillStyle = `rgba(255,${190 + rnd() * 50 | 0},${110 + rnd() * 60 | 0},${0.35 + rnd() * 0.6})`;
+    g.fillRect(x, y, 1.5 + rnd() * 2.5, 1.5 + rnd() * 2.5);
+  }
+  for (let k = 0; k < 18; k++) { // dark tower silhouettes
+    const x = wx + rnd() * ww, bw = 14 + rnd() * 26, top = wy + wh * (0.4 + rnd() * 0.3);
+    g.fillStyle = 'rgba(14,16,22,0.55)'; g.fillRect(x, top, bw, wy + wh - top);
+  }
+  g.strokeStyle = '#d9d2c8'; g.lineWidth = 7; g.strokeRect(wx, wy, ww, wh);
+  g.lineWidth = 5; g.beginPath(); g.moveTo(wx + ww / 3, wy); g.lineTo(wx + ww / 3, wy + wh); g.moveTo(wx + 2 * ww / 3, wy); g.lineTo(wx + 2 * ww / 3, wy + wh); g.stroke();
+  // curtains either side of the window
+  for (const [x0, x1] of [[455, 565], [825, 930]]) {
+    g.fillStyle = lin(150, 500, [[0, '#a89c8e'], [1, '#7c7064']]);
+    g.fillRect(x0, 150, x1 - x0, 350);
+    for (let x = x0 + 8; x < x1; x += 16) { g.fillStyle = 'rgba(0,0,0,0.10)'; g.fillRect(x, 150, 6, 350); }
+  }
+  // floor and rug
+  g.fillStyle = lin(495, H, [[0, '#4a3a2c'], [1, '#2a2019']]);
+  g.fillRect(0, 495, W, H - 495);
+  g.fillStyle = 'rgba(150,140,128,0.35)';
+  g.beginPath(); g.ellipse(560, 640, 360, 70, 0, 0, Math.PI * 2); g.fill();
+  // sofa (left), coffee table, bookshelf, floor lamp
+  g.fillStyle = '#857d74'; g.fillRect(60, 410, 360, 120); g.fillStyle = '#958d84'; g.fillRect(40, 450, 400, 80);
+  g.fillStyle = '#7a7269'; g.fillRect(90, 420, 90, 60); g.fillRect(200, 420, 90, 60); g.fillRect(310, 420, 90, 60);
+  g.fillStyle = '#3e3026'; g.fillRect(430, 525, 170, 18); g.fillRect(440, 543, 8, 60); g.fillRect(582, 543, 8, 60);
+  g.fillStyle = '#4a3a2e'; g.fillRect(340, 230, 85, 270);
+  for (let y = 250; y < 490; y += 48) { g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(345, y, 75, 4); for (let b = 0; b < 6; b++) { g.fillStyle = ['#8c6f55', '#6d7a7d', '#a49076', '#5d4d40'][b % 4]; g.fillRect(350 + b * 11, y - 30, 8, 28); } }
+  g.fillStyle = '#e9dcc6'; g.fillRect(428, 300, 50, 38); g.fillStyle = '#2b2520'; g.fillRect(450, 338, 4, 170);
+  // desk, chair and monitor (right)
+  g.fillStyle = '#6e5440'; g.fillRect(960, 420, 320, 16); g.fillRect(975, 436, 10, 140);
+  g.fillStyle = '#26272b'; g.fillRect(1190, 320, 100, 70);
+  g.fillStyle = '#3c3b3e'; g.fillRect(990, 440, 90, 90); g.fillRect(1030, 530, 10, 90);
+  g.fillStyle = '#c9c3ba'; g.fillRect(1150, 400, 30, 22); // lamp on desk
+  // plant beside the window
+  g.fillStyle = '#3f4a3a'; g.beginPath(); g.ellipse(890, 430, 40, 55, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#c8c0b4'; g.fillRect(872, 470, 36, 32);
+  // warm lamp light
+  glow(452, 320, 220, 'rgba(255,214,160,0.55)');
+  glow(20, 430, 200, 'rgba(255,214,160,0.45)');
+  glow(1165, 410, 160, 'rgba(255,220,170,0.35)');
+  glow(640, 300, 420, 'rgba(255,230,200,0.10)');
+  // defocus like a camera feed behind glass
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const o = c.getContext('2d');
+  o.filter = 'blur(6px)';
+  o.drawImage(room, 0, 0);
+  o.filter = 'none';
+  if (!light) { o.fillStyle = 'rgba(8,7,6,0.62)'; o.fillRect(0, 0, W, H); } // dark theme: lights dimmed
+  const vig = o.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.95);
+  vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,0.35)');
+  o.fillStyle = vig; o.fillRect(0, 0, W, H);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function start() {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // camera-like highlight roll-off so the white headset keeps its shading instead of clipping to flat white
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 0.95;
+  renderer.localClippingEnabled = true;
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
+  // Slightly sharper text in the headset (10% above native resolution) while leaving GPU headroom for 90 Hz.
+  // Foveation stays low because most panels sit toward the edges of the view, where strong foveation blurs them.
+  renderer.xr.setFramebufferScaleFactor(1.1);
+  renderer.xr.setFoveation(0.15);
+  $('stage').appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+  bgDark = makeBackground(false);
+  bgLight = makeBackground(true);
+  camera = new THREE.PerspectiveCamera(VFOV, innerWidth / innerHeight, 0.05, 60);
+  scene.add(camera);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x4a4540, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(-1, 2, 2);
+  scene.add(sun);
+
+  dash = new THREE.Group();
+  scene.add(dash);
+
+  const actions = {
+    toggleMic: () => toggleMic(),
+    togglePassthrough: () => (state.xr.active ? renderer.xr.getSession()?.end() : enterXR()),
+    openWindow: (id, params) => openWindow(id, params),
+    micSpectrum: () => voice?.micSpectrum(),
+  };
+  panels = buildDashboard(actions);
+  Object.values(panels).forEach((p) => dash.add(p.mesh));
+  micWave = new MicWave(panels.mic);
+
+  sphere = new ParticleSphere();
+  dash.add(sphere.group);
+  globe = new Globe();
+  dash.add(globe.group);
+  headset = buildHeadset(renderer);
+  dash.add(headset);
+
+  voice = new Voice({ onUtterance: (t, e) => assistant.onUtterance(t, e), onBargeIn: () => assistant.onBargeIn() });
+  windows = new Windows({
+    get assistant() { return assistant; },
+    voice,
+    applyTheme,
+    recenter: () => recenter(),
+    relayout: () => layout(),
+    promptText,
+    dictate,
+    upload,
+    openExternal,
+    connect,
+    confirmLocal,
+  });
+  dash.add(windows.panel.mesh);
+  assistant = new Assistant({ voice, ui: {
+    showCard: (c) => windows.showCard(c),
+    openWindow: (id, params) => openWindow(id, params),
+    closeWindow: () => windows.close(),
+    notifyFiles: (files) => windows.showCard({ title: 'Created in Files', items: files.map((f) => ({ title: f.title || f.path, subtitle: `${f.type.toUpperCase()} · Files/${f.path}`, path: f.path })) }),
+    runAction: (a) => runAction(a),
+    openExternal: (url) => openExternal(url),
+    applyTheme: () => applyTheme(),
+  } });
+
+  layout();
+  applyTheme();
+  setupInput();
+  setupXR();
+  initBattery();
+  initLocation();
+  initToday();
+  initCamera();
+  assistant.startBackground();
+  if (!state.preview) voice.start().then((ok) => { if (ok) set({ assistant: state.sleep ? 'sleep' : 'listening' }); });
+
+  // redraw triggers
+  const dirty = (...ids) => ids.forEach((id) => panels[id] && (panels[id].dirty = true));
+  on('battery', () => dirty('battery'));
+  on('usage', () => dirty('screen'));
+  on('weather', () => dirty('screen'));
+  on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon); });
+  on('messages', () => dirty('messages'));
+  on('xr', () => dirty('passthrough'));
+  on('camera', () => dirty('passthrough'));
+  on('caption', () => dirty('caption'));
+  on('status', () => dirty('caption'));
+  on('assistant', (s) => { sphere.setState(state.sleep ? 'sleep' : s); dirty('mic'); });
+  on('window', () => dirty('nav'));
+  on('pending', () => windows.view === 'confirm' && windows.refresh());
+  on('prefs', () => { dirty('mic', 'location'); windows.refresh(); });
+  on('sleep', () => sphere.setState(state.sleep ? 'sleep' : state.assistant));
+  let lastMinute = -1;
+  setInterval(() => {
+    const m = new Date().getMinutes();
+    if (m !== lastMinute) { lastMinute = m; dirty('clock'); if (prefs.theme === 'auto') applyTheme(); }
+  }, 1000);
+  setInterval(() => dirty('screen'), 10000);
+
+  addEventListener('resize', onResize);
+  onResize();
+  renderer.setAnimationLoop(frame);
+  $('boot').classList.add('gone');
+}
+
+// Text commands (no on-screen typing; used by tests and the debug console)
+function routeTyped(v) {
+  // text bypasses the wake word but keeps the special routines
+  if (/good\s*morning/i.test(v)) return assistant.goodMorning();
+  if (/good\s*night/i.test(v)) return assistant.goodnight();
+  if (state.sleep) assistant.wake(false);
+  if (state.pending.length && /^(yes|confirm|cancel|no)\b/i.test(v)) return assistant.confirm(state.pending[0].id, /^(yes|confirm)/i.test(v));
+  assistant.send(v, { look: /(in front of me|looking at|this room|written on|identify)/i.test(v) });
+}
+
+// ------------------------------------------------------------------ layout & theme
+function layout() {
+  const R = prefs.uiDistance, s = prefs.uiScale;
+  // In the headset every panel turns to face you; in the flat preview they keep the reference's gentle perspective.
+  const tilt = state.xr.active ? 1 : 0.12;
+  Object.values(panels).forEach((p) => p.layout(R, s, tilt));
+  windows.panel.layout(Math.max(1.0, R - 0.3), s, tilt);
+  const sp = LAYOUT.sphere, sR = R * 1.2;
+  const a = placement(sp.cx, sp.cy, sR, s);
+  sphere.group.position.copy(a.position);
+  sphere.group.scale.setScalar(sp.r * a.pxToM * 0.94);
+  sphere.group.lookAt(0, 0, 0);
+  const hs = LAYOUT.headset, b = placement(hs.cx, hs.cy, R * 0.97, s);
+  headset.position.copy(b.position);
+  headset.userData.base = b.position.clone();
+  headset.scale.setScalar(hs.w * b.pxToM * 0.7);
+  // globe sits in the location panel, clipped to its rectangle
+  dash.updateMatrixWorld(true);
+  const lp = panels.location, gl = LAYOUT.globe;
+  const local = new THREE.Vector3((gl.cx - lp.x + lp.pad) / (lp.w + lp.pad * 2) - 0.5, 0.5 - (gl.cy - lp.y + lp.pad) / (lp.h + lp.pad * 2), -0.04).applyMatrix4(lp.mesh.matrixWorld);
+  globe.group.position.copy(dash.worldToLocal(local));
+  globe.group.quaternion.copy(lp.mesh.quaternion);
+  globe.group.scale.setScalar(gl.r * lp.pxToM);
+  dash.updateMatrixWorld(true);
+}
+
+function effectiveTheme() {
+  if (state.sleep) return 'dark';
+  if (prefs.theme !== 'auto') return prefs.theme;
+  const toMin = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  const now = new Date(), cur = now.getHours() * 60 + now.getMinutes();
+  const L = toMin(prefs.autoTheme.lightAt), D = toMin(prefs.autoTheme.darkAt);
+  const light = L < D ? cur >= L && cur < D : cur >= L || cur < D;
+  return light ? 'light' : 'dark';
+}
+
+function applyTheme() {
+  const t = effectiveTheme();
+  const changed = t !== state.effectiveTheme;
+  set({ effectiveTheme: t });
+  document.body.classList.toggle('light', t === 'light');
+  if (!state.xr.active) scene.background = t === 'light' ? bgLight : bgDark;
+  sphere.setTheme(THEMES[t].objects || t);
+  globe.setTheme(THEMES[t].objects || t);
+  Object.values(panels).forEach((p) => (p.dirty = true));
+  windows.refresh();
+  // Sleep Mode: minimal dark interface, unnecessary panels dimmed
+  const dimmed = { screen: 0.18, location: 0.18, messages: 0.18, nav: 0.3, passthrough: 0.3, mic: 0.55 };
+  Object.entries(panels).forEach(([id, p]) => p.setOpacity(state.sleep ? dimmed[id] ?? 1 : 1));
+  globe.group.visible = !state.sleep;
+  headset.visible = !state.sleep;
+  if (changed) console.info('theme', t);
+}
+
+// ------------------------------------------------------------------ windows / actions
+function openWindow(id, params = {}) {
+  if (state.sleep && id !== 'briefing') assistant.wake(false);
+  if (id === 'settings' && params.tab) windows.open('settings', { tab: params.tab });
+  else if (windows.view === id && !Object.keys(params).length && id !== 'card') windows.close();
+  else windows.open(id, params);
+}
+
+function runAction(a) {
+  switch (a.action) {
+    case 'theme_dark': savePrefs({ theme: 'dark' }); return applyTheme();
+    case 'theme_light': savePrefs({ theme: 'light' }); return applyTheme();
+    case 'theme_auto': savePrefs({ theme: 'auto' }); return applyTheme();
+    case 'sleep_mode': return assistant.sleep();
+    case 'wake': return assistant.wake(false);
+    case 'open_apps': return windows.open('apps');
+    case 'open_browser': return windows.open('browser', a.url ? { url: a.url } : {});
+    case 'open_files': return windows.open('files');
+    case 'open_settings': return windows.open('settings');
+    case 'open_messages': return windows.open('messages');
+    case 'close_window': return windows.close();
+    case 'recenter': return recenter();
+  }
+}
+
+function ensureAudio() { if (state.preview) return; keepAwake(); voice.start().then((ok) => ok && state.assistant === 'idle' && set({ assistant: state.sleep ? 'sleep' : 'listening' })); }
+
+function toggleMic() {
+  if (!state.mic.active) { ensureAudio(); return; }
+  savePrefs({ micMuted: !prefs.micMuted });
+  voice.applyMute();
+  panels.mic.dirty = true;
+}
+
+function promptText(title, initial, cb) {
+  if (state.xr.active) { dictate(title, cb); return; }
+  $('textPromptTitle').textContent = title;
+  $('textPromptInput').value = initial || '';
+  $('textPrompt').hidden = false;
+  $('textPromptInput').focus();
+  $('textPromptForm').onsubmit = (e) => { e.preventDefault(); $('textPrompt').hidden = true; cb($('textPromptInput').value.trim()); };
+  $('textPromptCancel').onclick = () => { $('textPrompt').hidden = true; cb(null); };
+}
+
+function dictate(title, cb) {
+  assistant.dictation = cb;
+  assistant.status(`${title.toUpperCase()} · SPEAK NOW`, 8000);
+  voice.speak(title);
+}
+
+function upload(folder, done) {
+  if (state.xr.active) { assistant.caption('Uploading files works from the 2D view. Exit mixed reality and open Files.'); return; }
+  const input = $('uploadInput');
+  input.onchange = async () => {
+    for (const f of input.files) {
+      const form = new FormData();
+      form.append('file', f);
+      form.append('folder', folder);
+      try { await post('/api/files/upload', undefined, { form }); } catch (e) { assistant.caption(`Upload failed: ${e.message}`); }
+    }
+    input.value = '';
+    done?.();
+  };
+  input.click();
+}
+
+/** Opens a site in a new Quest Browser tab. Returns false when the browser blocked it (no tap = no pop-up). */
+function openExternal(url) {
+  const w = window.open(url, '_blank');
+  if (!w) return false;
+  try { w.opener = null; } catch { /* cross-origin already */ }
+  return true;
+}
+
+async function connect(provider, connected) {
+  if (connected) {
+    if (!(await confirmPromise(`Disconnect ${provider}? Its tokens will be deleted from the server.`))) return;
+    await post(`/api/integrations/${provider}/disconnect`);
+  } else {
+    try {
+      const { url } = await get(`/api/oauth/${provider}/url`);
+      window.open(url, '_blank');
+    } catch (e) { assistant.caption(e.message); }
+  }
+  windows.load('settings', windows.params);
+}
+
+function confirmPromise(msg) {
+  return new Promise((resolve) => confirmLocal(msg, () => resolve(true), () => resolve(false)));
+}
+
+function confirmLocal(msg, yes, no) {
+  if (!state.xr.active) { (window.confirm(msg) ? yes : no || (() => {}))(); return; }
+  const id = 'local-' + Math.random().toString(36).slice(2);
+  set({ pending: [{ id, summary: msg, local: { yes, no } }, ...state.pending] });
+  windows.open('confirm');
+}
+
+// local confirmations reuse the confirm window
+const _origConfirm = Assistant.prototype.confirm;
+Assistant.prototype.confirm = async function (id, approve) {
+  const p = state.pending.find((x) => x.id === id);
+  if (p?.local) {
+    set({ pending: state.pending.filter((x) => x.id !== id) });
+    windows.close();
+    return approve ? p.local.yes?.() : p.local.no?.();
+  }
+  return _origConfirm.call(this, id, approve);
+};
+const _origUtter = Assistant.prototype.onUtterance;
+Assistant.prototype.onUtterance = function (text, err) {
+  if (this.dictation && text) { const cb = this.dictation; this.dictation = null; set({ status: '' }); return cb(text.replace(/[.!?]+$/, '')); }
+  return _origUtter.call(this, text, err);
+};
+
+// ------------------------------------------------------------------ input (mouse in 2D, controllers & hands in the headset)
+const pointer = new THREE.Vector2();
+let hoverTarget = null, desktopRay = false;
+let yaw = 0, pitch = 0, drag = null;
+
+function hitTest(ray) {
+  raycaster.ray.copy(ray);
+  const meshes = [windows.panel.mesh, ...Object.values(panels).map((p) => p.mesh)].filter((m) => m.visible && m.material.opacity > 0.15);
+  const hits = raycaster.intersectObjects(meshes, false);
+  for (const h of hits) {
+    const p = h.object.userData.panel;
+    const r = p.hit(h.uv);
+    if (r) return { panel: p, region: r.region, point: h.point, distance: h.distance };
+  }
+  const sh = raycaster.intersectObject(sphere.hitSphere, false)[0];
+  if (sh) return { sphere: true, point: sh.point, distance: sh.distance };
+  return null;
+}
+
+function applyHover(hit) {
+  const newPanel = hit?.panel || null;
+  if (hoverTarget && hoverTarget !== newPanel) hoverTarget.setHover(null);
+  if (newPanel) newPanel.setHover(hit.region?.id || null);
+  hoverTarget = newPanel;
+  sphere.targets.hover = hit?.sphere ? 1 : 0;
+}
+
+function activate(hit) {
+  ensureAudio();
+  if (!hit) return;
+  if (hit.sphere) { assistant.tap(); return; }
+  if (hit.region?.onClick) { hit.region.onClick(); hit.panel.dirty = true; }
+}
+
+function setupInput() {
+  const el = renderer.domElement;
+  const toRay = (e) => {
+    pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    return raycaster.ray.clone();
+  };
+  el.addEventListener('pointermove', (e) => {
+    if (drag) {
+      yaw = drag.yaw - (e.clientX - drag.x) * 0.003;
+      pitch = Math.max(-0.5, Math.min(0.5, drag.pitch - (e.clientY - drag.y) * 0.003));
+      return;
+    }
+    const hit = hitTest(toRay(e));
+    applyHover(hit);
+    desktopRay = hit?.sphere ? hit.point : null;
+    el.style.cursor = hit?.region || hit?.sphere ? 'pointer' : 'default';
+  });
+  el.addEventListener('pointerdown', (e) => {
+    const hit = hitTest(toRay(e));
+    if (!hit || (!hit.region && !hit.sphere)) drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
+    else activate(hit);
+  });
+  addEventListener('pointerup', () => { drag = null; });
+  el.addEventListener('wheel', (e) => { if (windows.view) windows.scrollBy(e.deltaY * 0.6); }, { passive: true });
+  addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.key === 'Escape') windows.close();
+    if (e.key === ' ') { e.preventDefault(); assistant.tap(); }
+  });
+}
+
+// ------------------------------------------------------------------ WebXR
+const controllers = [];
+async function setupXR() {
+  const xr = navigator.xr;
+  if (!xr) { set({ xr: { ...state.xr, arSupported: false, vrSupported: false } }); return; }
+  const [ar, vr] = await Promise.all([xr.isSessionSupported('immersive-ar').catch(() => false), xr.isSessionSupported('immersive-vr').catch(() => false)]);
+  set({ xr: { ...state.xr, arSupported: ar, vrSupported: vr } });
+  if (ar || vr) {
+    $('enterXR').hidden = false;
+    $('enterXR').textContent = ar ? 'Enter Mixed Reality' : 'Enter VR';
+    $('enterXR').onclick = () => enterXR();
+  }
+  for (let i = 0; i < 2; i++) {
+    const c = renderer.xr.getController(i);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 }));
+    line.scale.z = 3;
+    c.add(line);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    dot.visible = false;
+    scene.add(dot);
+    c.userData = { line, dot, hit: null };
+    c.addEventListener('selectstart', () => activate(c.userData.hit));
+    c.addEventListener('connected', (e) => { c.userData.source = e.data; });
+    c.addEventListener('disconnected', () => { c.userData.source = null; });
+    scene.add(c);
+    controllers.push(c);
+    const hand = renderer.xr.getHand(i);
+    scene.add(hand);
+    c.userData.hand = hand;
+  }
+  renderer.xr.addEventListener('sessionstart', onSessionStart);
+  renderer.xr.addEventListener('sessionend', onSessionEnd);
+}
+
+async function enterXR() {
+  ensureAudio();
+  const mode = state.xr.arSupported ? 'immersive-ar' : 'immersive-vr';
+  try {
+    const session = await navigator.xr.requestSession(mode, {
+      requiredFeatures: ['local-floor'],
+      optionalFeatures: ['hand-tracking', 'plane-detection', 'mesh-detection', 'anchors', 'hit-test'],
+    });
+    await renderer.xr.setSession(session);
+  } catch (e) {
+    assistant.caption(`Couldn't start ${mode}: ${e.message}`);
+  }
+}
+
+let needsRecenter = false;
+function onSessionStart() {
+  const s = renderer.xr.getSession();
+  // Quest Browser runs WebXR at 72 Hz by default; Quest 3 and 3S can do 90 Hz, which looks much smoother.
+  // (120 Hz is possible too, but costs a lot more battery and GPU headroom.)
+  const rates = s.supportedFrameRates ? [...s.supportedFrameRates] : [];
+  const best = rates.filter((r) => r <= 90).sort((x, y) => y - x)[0];
+  if (best && s.updateTargetFrameRate) s.updateTargetFrameRate(best).catch(() => {});
+  document.body.classList.add('in-xr');
+  scene.background = null;
+  renderer.setClearColor(0x000000, 0);
+  set({ xr: { ...state.xr, active: true, mode: state.xr.arSupported ? 'immersive-ar' : 'immersive-vr', blend: s.environmentBlendMode || 'unknown' } });
+  if (s.environmentBlendMode === 'opaque') scene.background = state.effectiveTheme === 'light' ? bgLight : bgDark;
+  needsRecenter = true;
+  // Walking past the boundary (or opening the Quest menu) pauses the view: Quest blurs or hides the app.
+  // BYTESTEIN keeps listening and talking meanwhile (voice runs on audio, not on frames), and when the view
+  // comes back the dashboard reappears in front of you, wherever you are.
+  s.addEventListener('visibilitychange', () => {
+    set({ xr: { ...state.xr, visibility: s.visibilityState } });
+    reviveAudio();
+    if (s.visibilityState === 'visible') needsRecenter = true;
+  });
+  // Quest resets the tracking origin after a recenter or a new boundary; follow it instead of leaving the dashboard behind.
+  renderer.xr.getReferenceSpace()?.addEventListener?.('reset', () => { needsRecenter = true; });
+}
+
+// Keep BYTESTEIN listening and speaking when the window is minimised or in the background.
+// The voice loop runs on audio events, not on screen frames, so it carries on while drawing stops;
+// this only revives the audio engine if the browser paused it, and keeps the screen awake while visible.
+let wakeLock = null;
+async function keepAwake() {
+  try { if (document.visibilityState === 'visible' && navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch { /* not allowed */ }
+}
+function reviveAudio() {
+  if (voice?.ctx && voice.ctx.state !== 'running' && voice.ctx.state !== 'closed') voice.ctx.resume().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { reviveAudio(); keepAwake(); });
+window.addEventListener('focus', reviveAudio);
+window.addEventListener('pageshow', reviveAudio);
+
+function onSessionEnd() {
+  document.body.classList.remove('in-xr');
+  dash.position.set(0, 0, 0);
+  dash.rotation.set(0, 0, 0);
+  set({ xr: { ...state.xr, active: false, blend: '', hands: 0, controllers: 0 } });
+  applyTheme();
+  layout();
+}
+
+function recenter() {
+  if (!state.xr.active) { yaw = 0; pitch = 0; return; }
+  const cam = renderer.xr.getCamera();
+  const pos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  const dir = new THREE.Vector3(0, 0, -1).transformDirection(cam.matrixWorld);
+  dash.position.copy(pos);
+  dash.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0);
+  layout();
+}
+
+// ------------------------------------------------------------------ frame loop
+const _eye = new THREE.Vector3();
+const _size = new THREE.Vector2();
+const _head = new THREE.Vector3(), _fwd = new THREE.Vector3();
+let following = false;
+/** Lazy follow: once you walk ~0.8 m away or turn ~55° away, the dashboard glides back in front of you.
+ *  It never moves while you're pointing at it, so it doesn't slide away mid-tap. */
+function followHead(dt, pointing) {
+  const cam = renderer.xr.getCamera();
+  _head.setFromMatrixPosition(cam.matrixWorld);
+  _fwd.set(0, 0, -1).transformDirection(cam.matrixWorld);
+  if (Math.abs(_fwd.y) > 0.9) return; // looking straight up or down: no reliable heading
+  const yaw = Math.atan2(-_fwd.x, -_fwd.z);
+  let dYaw = yaw - dash.rotation.y;
+  dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+  const dist = Math.hypot(_head.x - dash.position.x, _head.z - dash.position.z);
+  if (!following && !pointing && (dist > 0.8 || Math.abs(dYaw) > 0.96)) following = true;
+  if (!following) return;
+  const k = 1 - Math.exp(-dt * 3.2);
+  dash.position.lerp(_head, k);
+  dash.rotation.y += dYaw * k;
+  if (dist < 0.03 && Math.abs(dYaw) < 0.03) following = false;
+}
+let lastMicKey = '', lastTheme = null;
+function frame(t, xrFrame) {
+  clock.update(t);
+  const dt = Math.min(0.05, clock.getDelta());
+  const time = clock.getElapsed();
+  const inXR = renderer.xr.isPresenting;
+  if (!inXR) {
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  }
+  if (inXR && needsRecenter && xrFrame) {
+    const pose = xrFrame.getViewerPose(renderer.xr.getReferenceSpace());
+    if (pose) { needsRecenter = false; recenter(); set({ xr: { ...state.xr, tracking: pose.emulatedPosition ? '3DoF' : '6DoF' } }); }
+  }
+
+  // XR input: hover rays, hand joints, thumbstick scrolling, scene labels
+  const hands = [];
+  if (inXR) {
+    let nh = 0, nc = 0;
+    for (const c of controllers) {
+      const src = c.userData.source;
+      if (!src) { c.userData.line.visible = false; c.userData.dot.visible = false; continue; }
+      src.hand ? nh++ : nc++;
+      const ray = new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(c.matrixWorld), new THREE.Vector3(0, 0, -1).transformDirection(c.matrixWorld));
+      const hit = hitTest(ray);
+      c.userData.hit = hit;
+      c.userData.line.visible = true;
+      c.userData.line.scale.z = hit ? hit.distance : 3;
+      c.userData.dot.visible = !!hit;
+      if (hit) c.userData.dot.position.copy(hit.point);
+      if (hit) applyHover(hit);
+      const tip = c.userData.hand?.joints?.['index-finger-tip'];
+      if (src.hand && tip) hands.push({ pos: new THREE.Vector3().setFromMatrixPosition(tip.matrixWorld), strength: 1 });
+      const gp = src.gamepad;
+      if (gp && windows.view && Math.abs(gp.axes[3] || 0) > 0.2) windows.scrollBy((gp.axes[3] || 0) * 14);
+    }
+    if (nh !== state.xr.hands || nc !== state.xr.controllers) set({ xr: { ...state.xr, hands: nh, controllers: nc } });
+    if (xrFrame) readScene(xrFrame);
+  }
+
+  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.hit));
+
+  // headset float
+  if (headset.userData.base) {
+    headset.position.y = headset.userData.base.y + Math.sin(time * 0.9) * 0.008;
+    headset.rotation.y = -0.95 + Math.sin(time * 0.35) * 0.12;
+  }
+
+  // window open: sphere recedes
+  const op = windows.view ? 0.25 : 1;
+  sphere.uniforms.uOpacity.value += (op - sphere.uniforms.uOpacity.value) * 0.1;
+
+  const level = state.assistant === 'speaking' ? voice.speakLevel() : state.mic.level;
+  const viewCam = inXR ? renderer.xr.getCamera() : camera;
+  const size = renderer.getDrawingBufferSize(_size);
+  sphere.update(dt, time, { level, camera: viewCam, hands, pointer: desktopRay ? { pos: desktopRay, strength: 0.6 } : null, pixelRatio: 1,
+    viewportHeight: inXR ? size.y : size.y });
+  globe.clipTo(panels.location, viewCam.getWorldPosition(_eye));
+  globe.update(dt, time);
+
+  // sound bars: GPU only; the mic panel's canvas redraws only when its label would change
+  micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
+  const micKey = `${state.preview}|${state.mic.available}|${state.mic.active}|${state.mic.error}|${prefs.micMuted}|${state.sleep}`;
+  if (micKey !== lastMicKey) { lastMicKey = micKey; panels.mic.dirty = true; }
+  const T = THEMES[state.effectiveTheme];
+  if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); }
+  for (const p of Object.values(panels)) if (p.dirty) p.redraw(T);
+  if (windows.panel.dirty && windows.view) windows.panel.redraw(T);
+  renderer.render(scene, camera);
+}
+
+function onResize() {
+  camera.aspect = innerWidth / innerHeight;
+  // keep the full reference framing visible on narrow screens
+  const designAspect = 1260 / 709;
+  camera.fov = camera.aspect < designAspect ? (2 * Math.atan(Math.tan((VFOV * Math.PI) / 360) * (designAspect / camera.aspect)) * 180) / Math.PI : VFOV;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.BYTESTEIN = { state, prefs, get panels() { return panels; }, get windows() { return windows; }, get assistant() { return assistant; }, screenTime, say: (v) => { ensureAudio(); routeTyped(v); } };
+boot();

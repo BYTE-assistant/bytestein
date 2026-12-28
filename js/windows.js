@@ -1,0 +1,501 @@
+// Floating glass windows: Apps, Browser, Files, Settings, Messages, Briefing, cards and confirmations.
+import { Panel, text, wrap, roundRectPath, pillButton } from './glass.js';
+import { WEB_APPS } from './apps.js';
+import { icon } from './icons.js';
+import { state, set, prefs, savePrefs } from './state.js';
+import { get, post, del, openFile } from './api.js';
+import { deviceInfo, initLocation, initCamera } from './device.js';
+
+const WIN = { x: 380, y: 148, w: 500, h: 382, r: 28 };
+const BODY_Y = 62;
+
+const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+const fileIcon = (t) => ({ folder: 'folder', docx: 'file-text', pdf: 'file-text', pptx: 'presentation', xlsx: 'sheet', csv: 'sheet', png: 'image', jpg: 'image', jpeg: 'image' }[t] || 'file');
+const fmtTime = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }); };
+
+
+export class Windows {
+  constructor(hooks) {
+    this.h = hooks; // {assistant, voice, applyTheme, recenter, setLayoutDistance, promptText, upload}
+    this.view = null;
+    this.params = {};
+    this.stack = [];
+    this.scroll = 0;
+    this.contentH = 0;
+    this.cards = [];
+    this.data = {};
+    this.panel = new Panel({ id: 'window', ...WIN, R: 1.5, renderOrder: 5, backdrop: true, draw: (ctx, T, p) => this.draw(ctx, T, p) });
+    this.panel.setVisible(false);
+  }
+
+  // ------------------------------------------------------------ navigation
+  open(view, params = {}, { push = false } = {}) {
+    if (push && this.view) this.stack.push({ view: this.view, params: this.params, scroll: this.scroll });
+    else if (!push) this.stack = [];
+    this.view = view;
+    this.params = params;
+    this.scroll = 0;
+    set({ window: view });
+    this.panel.setVisible(true);
+    this.panel.dirty = true;
+    this.load(view, params);
+  }
+
+  back() {
+    const prev = this.stack.pop();
+    if (!prev) return this.close();
+    this.view = prev.view; this.params = prev.params; this.scroll = prev.scroll;
+    set({ window: this.view });
+    this.panel.dirty = true;
+  }
+
+  close() {
+    this.view = null;
+    this.stack = [];
+    set({ window: null });
+    this.panel.setVisible(false);
+  }
+
+  refresh() { this.panel.dirty = true; }
+
+  scrollBy(dy) {
+    const max = Math.max(0, this.contentH - (WIN.h - BODY_Y - 14));
+    const s = Math.max(0, Math.min(max, this.scroll + dy));
+    if (s !== this.scroll) { this.scroll = s; this.panel.dirty = true; }
+  }
+
+  async load(view, params) {
+    const setData = (k, v) => { this.data[k] = v; this.refresh(); };
+    try {
+      if (view === 'files') setData('files', await get(`/api/files?path=${encodeURIComponent(params.path || '')}`));
+      if (view === 'filepreview') setData('preview', await get(`/api/files/preview?path=${encodeURIComponent(params.path)}`));
+      if (view === 'messages') { setData('messages', null); setData('messages', await get('/api/messages/list')); }
+      if (view === 'settings') {
+        const [integ, settings] = await Promise.all([get('/api/integrations'), get('/api/settings')]);
+        setData('integrations', integ); setData('settings', settings);
+        if (params.tab === 'privacy' || this.params.tab === 'privacy') setData('memory', await get('/api/memory'));
+      }
+      if (view === 'memory') setData('memory', await get('/api/memory'));
+      if (view === 'transcript') setData('transcript', await get('/api/conversation'));
+      if (view === 'reminders') setData('reminders', await get('/api/reminders'));
+      if (view === 'browser' && params.url) { setData('page', null); setData('page', await get(`/api/web/read?url=${encodeURIComponent(params.url)}`)); }
+      if (view === 'browser' && params.q) { setData('results', null); setData('results', await get(`/api/web/search?q=${encodeURIComponent(params.q)}`)); }
+    } catch (e) {
+      this.data.error = { view, message: e.message, status: e.status, body: e.body };
+      this.refresh();
+    }
+  }
+
+  showCard(card) { this.cards.push(card); this.open('card', { card }); }
+
+  // ------------------------------------------------------------ drawing
+  draw(ctx, T, p) {
+    const v = this.view;
+    if (!v) return;
+    const titles = { launch: 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', card: this.params.card?.title || 'BYTESTEIN',
+      confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
+    // header
+    if (this.stack.length) {
+      const hb = p.region('back', 14, 12, 38, 38, () => this.back());
+      if (hb) { ctx.beginPath(); ctx.arc(33, 31, 18, 0, Math.PI * 2); ctx.fillStyle = T.hover; ctx.fill(); }
+      icon(ctx, 'arrow-left', 22, 20, 22, T.text, 2);
+    }
+    text(ctx, titles[v] || v, this.stack.length ? 60 : 24, 39, { size: 19, weight: 600, color: T.text, maxWidth: 360 });
+    const hc = p.region('close', p.w - 52, 12, 38, 38, () => this.close());
+    if (hc) { ctx.beginPath(); ctx.arc(p.w - 33, 31, 18, 0, Math.PI * 2); ctx.fillStyle = T.hover; ctx.fill(); }
+    icon(ctx, 'x', p.w - 44, 20, 22, T.text, 2);
+    ctx.fillStyle = T.strokeDim;
+    ctx.fillRect(18, 56, p.w - 36, 1);
+
+    // scrollable body
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, BODY_Y, p.w, p.h - BODY_Y - 8);
+    ctx.clip();
+    ctx.translate(0, BODY_Y - this.scroll);
+    const regionsBefore = p.regions.length;
+    const err = this.data.error && this.data.error.view === v ? this.data.error : null;
+    const h = err ? this.drawError(ctx, T, p, err) : (this[`v_${v}`]?.(ctx, T, p) ?? 0);
+    ctx.restore();
+    // shift body regions into panel coords & clip them to the body
+    for (let i = regionsBefore; i < p.regions.length; i++) {
+      const r = p.regions[i];
+      r.y += BODY_Y - this.scroll;
+      if (r.y + r.h < BODY_Y || r.y > p.h - 8) r.w = 0;
+    }
+    this.contentH = h;
+    // scroll affordances
+    const viewH = p.h - BODY_Y - 14;
+    if (h > viewH) {
+      const trackH = viewH - 10, thumb = Math.max(30, (trackH * viewH) / h), ty = BODY_Y + 5 + (trackH - thumb) * (this.scroll / (h - viewH));
+      roundRectPath(ctx, p.w - 9, ty, 4, thumb, 2); ctx.fillStyle = T.textFaint; ctx.fill();
+      if (this.scroll > 0) { p.region('up', p.w - 70, BODY_Y, 50, 26, () => this.scrollBy(-160)); }
+      if (this.scroll < h - viewH) {
+        p.region('down', p.w / 2 - 40, p.h - 30, 80, 26, () => this.scrollBy(160));
+        icon(ctx, 'chevron-right', p.w / 2 - 9, p.h - 26, 18, T.textDim, 2);
+      }
+    }
+  }
+
+  drawError(ctx, T, p, err) {
+    let y = 30;
+    const nc = err.body?.error === 'not_connected';
+    text(ctx, nc ? 'Not connected' : 'Something went wrong', 24, y, { size: 16, weight: 600, color: nc ? T.warn : T.bad });
+    y += 24;
+    for (const l of wrap(ctx, err.message, p.w - 48, { size: 13.5 })) { text(ctx, l, 24, y, { size: 13.5, color: T.textDim }); y += 19; }
+    y += 12;
+    if (nc) pillButton(ctx, T, p, 'goint', 24, y, 190, 36, 'Open Integrations', () => this.open('settings', { tab: 'integrations' }, { push: true }));
+    pillButton(ctx, T, p, 'retry', nc ? 226 : 24, y, 100, 36, 'Retry', () => { this.data.error = null; this.load(this.view, this.params); });
+    return y + 50;
+  }
+
+  row(ctx, T, p, id, y, { iconName, title, subtitle, right, onClick, h = 46, badge, danger }) {
+    const hov = onClick ? p.region(id, 14, y, p.w - 28, h, onClick) : false;
+    if (hov) { roundRectPath(ctx, 14, y, p.w - 28, h, 14); ctx.fillStyle = T.hover; ctx.fill(); }
+    let x = 26;
+    if (iconName) { icon(ctx, iconName, x, y + h / 2 - 11, 22, danger ? T.bad : T.text, 1.7); x += 36; }
+    const mw = p.w - x - (right ? 120 : 40);
+    text(ctx, title, x, y + (subtitle ? h / 2 - 3 : h / 2 + 5), { size: 14.5, weight: 600, color: danger ? T.bad : T.text, maxWidth: mw });
+    if (subtitle) text(ctx, subtitle, x, y + h / 2 + 14, { size: 12, color: T.textDim, maxWidth: mw });
+    if (badge) {
+      ctx.font = '600 11px Inter';
+      const bw = ctx.measureText(badge).width + 16;
+      roundRectPath(ctx, p.w - 30 - bw - (right ? 80 : 0), y + h / 2 - 10, bw, 20, 10); ctx.fillStyle = T.active; ctx.fill();
+      text(ctx, badge, p.w - 30 - bw / 2 - (right ? 80 : 0), y + h / 2 + 4, { size: 11, weight: 600, color: T.text, align: 'center' });
+    }
+    if (right) text(ctx, right, p.w - 30, y + h / 2 + 5, { size: 12, color: T.textDim, align: 'right', maxWidth: 100 });
+    return y + h + 4;
+  }
+
+  section(ctx, T, label, y) { text(ctx, label.toUpperCase(), 26, y + 14, { size: 11, weight: 700, color: T.textFaint, spacing: 1.2 }); return y + 24; }
+
+  para(ctx, T, p, str, y, { size = 13.5, color } = {}) {
+    for (const l of wrap(ctx, str, p.w - 52, { size })) { text(ctx, l, 26, y + size, { size, color: color || T.textDim }); y += size + 6; }
+    return y + 4;
+  }
+
+  // ------------------------------------------------------------ Apps
+  v_apps(ctx, T, p) {
+    const tiles = [
+      { title: 'Good Morning', icon: 'sun', run: () => this.h.assistant.goodMorning() },
+      { title: 'Conversation', icon: 'messages-square', run: () => this.open('transcript', {}, { push: true }) },
+      { title: 'Reminders', icon: 'bell', run: () => this.open('reminders', {}, { push: true }) },
+      { title: 'Files', icon: 'folder', run: () => this.open('files') },
+      { title: 'Browser', icon: 'globe', run: () => this.open('browser') },
+      { title: 'Memory', icon: 'brain', run: () => this.open('memory', {}, { push: true }) },
+      { title: 'Look Around', icon: 'camera', run: () => this.h.assistant.send('What is in front of me?', { look: true }) },
+      { title: 'Canva Designs', icon: 'palette', run: () => this.h.assistant.send('List my recent Canva designs.') },
+      { title: 'Sleep Mode', icon: 'moon', run: () => this.h.assistant.goodnight() },
+    ];
+    let y = this.section(ctx, T, 'BYTESTEIN', 4);
+    y = this.grid(ctx, T, p, tiles, y);
+    y = this.section(ctx, T, 'Apps · say “open” and the name', y + 6);
+    y = this.grid(ctx, T, p, WEB_APPS.map((a) => ({ ...a, run: () => this.h.openExternal(a.url) })), y);
+    return this.para(ctx, T, p, 'These open in Quest Browser. Installed Quest games and apps can’t be started by a web app; open those from your Quest library.', y + 4, { size: 11.5, color: T.textFaint });
+  }
+
+  grid(ctx, T, p, tiles, y) {
+    const cols = 3, gap = 10, tw = (p.w - 48 - gap * (cols - 1)) / cols, th = 70;
+    tiles.forEach((t, i) => {
+      const x = 24 + (i % cols) * (tw + gap), ty = y + Math.floor(i / cols) * (th + gap);
+      const hov = p.region('tile' + t.title, x, ty, tw, th, t.run);
+      roundRectPath(ctx, x, ty, tw, th, 16);
+      ctx.fillStyle = hov ? T.active : T.hover;
+      ctx.fill();
+      ctx.strokeStyle = T.strokeDim; ctx.lineWidth = 1; ctx.stroke();
+      icon(ctx, t.icon, x + tw / 2 - 12, ty + 12, 24, T.text, 1.7);
+      text(ctx, t.title, x + tw / 2, ty + 56, { size: 12.5, weight: 600, color: T.text, align: 'center', maxWidth: tw - 10 });
+    });
+    return y + Math.ceil(tiles.length / cols) * (th + gap);
+  }
+
+  // ------------------------------------------------------------ Browser
+  v_browser(ctx, T, p) {
+    let y = 6;
+    const bw = (p.w - 48 - 20) / 3;
+    pillButton(ctx, T, p, 'bsearch', 24, y, bw, 34, 'Search by voice', () => this.h.dictate('What should I search for?', (q) => this.open('browser', { q })), { size: 12.5 });
+    pillButton(ctx, T, p, 'btype', 34 + bw, y, bw, 34, 'Type / URL', () => this.h.promptText('Search or enter a URL', '', (v) => {
+      if (!v) return; if (/^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(v)) this.open('browser', { url: v }); else this.open('browser', { q: v });
+    }), { size: 12.5 });
+    const page = this.data.page;
+    pillButton(ctx, T, p, 'bext', 44 + bw * 2, y, bw, 34, 'Open full page', () => this.h.openExternal(page?.url || this.params.url || 'https://www.google.com'), { size: 12.5 });
+    y += 48;
+    if (this.params.url) {
+      if (!page) return this.para(ctx, T, p, 'Loading page…', y);
+      text(ctx, page.title || page.url, 26, y + 16, { size: 16, weight: 600, color: T.text, maxWidth: p.w - 52 });
+      text(ctx, page.url, 26, y + 34, { size: 11, color: T.textFaint, maxWidth: p.w - 52 });
+      y += 46;
+      pillButton(ctx, T, p, 'bsum', 24, y, 170, 30, 'Summarize page', () => this.h.assistant.send(`Summarize this web page for me: ${page.url}`), { size: 12.5 });
+      y += 42;
+      y = this.para(ctx, T, p, page.text.slice(0, 6000), y, { size: 13.5, color: T.text });
+      if (page.links?.length) {
+        y = this.section(ctx, T, 'Links', y + 4);
+        page.links.slice(0, 25).forEach((l, i) => { y = this.row(ctx, T, p, 'l' + i, y, { iconName: 'external-link', title: l.text, subtitle: l.url, h: 40, onClick: () => this.open('browser', { url: l.url }, { push: true }) }); });
+      }
+      return y + 10;
+    }
+    if (this.params.q) {
+      const res = this.data.results;
+      if (!res) return this.para(ctx, T, p, `Searching for “${this.params.q}”…`, y);
+      if (!res.results.length) return this.para(ctx, T, p, 'No results.', y);
+      res.results.forEach((r, i) => { y = this.row(ctx, T, p, 'r' + i, y, { iconName: 'globe', title: r.title, subtitle: r.url, h: 48, onClick: () => this.open('browser', { url: r.url }, { push: true }) }); });
+      return this.para(ctx, T, p, `Results via ${res.provider === 'brave' ? 'Brave Search' : 'Claude web search'}.`, y + 4, { size: 11, color: T.textFaint });
+    }
+    y = this.para(ctx, T, p, 'Search the web by voice, type a URL in 2D mode, or ask Byte to research a topic. Pages open here in reader view; “Open full page” switches to Quest Browser.', y);
+    y = this.section(ctx, T, 'Quick links', y);
+    ['https://news.google.com', 'https://en.wikipedia.org/wiki/Special:Random', 'https://www.bbc.com/news'].forEach((u, i) => { y = this.row(ctx, T, p, 'q' + i, y, { iconName: 'globe', title: u.replace('https://', ''), h: 38, onClick: () => this.open('browser', { url: u }, { push: true }) }); });
+    return y;
+  }
+
+  // ------------------------------------------------------------ Files
+  v_files(ctx, T, p) {
+    const d = this.data.files;
+    const path = this.params.path || '';
+    let y = 6;
+    text(ctx, '/' + path, 26, y + 18, { size: 12.5, color: T.textDim, maxWidth: 200 });
+    pillButton(ctx, T, p, 'fup', p.w - 250, y, 106, 30, 'Upload', () => this.h.upload(path || 'Uploads', () => this.load('files', this.params)), { size: 12.5 });
+    pillButton(ctx, T, p, 'fnew', p.w - 136, y, 112, 30, 'New folder', () => this.h.promptText('Folder name', '', async (n) => {
+      if (!n) return; await post('/api/files/mkdir', { path: (path ? path + '/' : '') + n }); this.load('files', this.params);
+    }), { size: 12.5 });
+    y += 42;
+    if (path) y = this.row(ctx, T, p, 'up', y, { iconName: 'arrow-left', title: '..', h: 38, onClick: () => this.open('files', { path: path.split('/').slice(0, -1).join('/') }) });
+    if (!d) return this.para(ctx, T, p, 'Loading…', y);
+    if (!d.items.length) return this.para(ctx, T, p, 'This folder is empty. Ask Byte to create a document, presentation or spreadsheet, or upload files in 2D mode.', y);
+    d.items.forEach((f, i) => {
+      y = this.row(ctx, T, p, 'f' + i, y, { iconName: fileIcon(f.type), title: f.name, subtitle: f.dir ? 'Folder' : `${f.type.toUpperCase()} · ${fmtSize(f.size)}`,
+        right: new Date(f.modified).toLocaleDateString(), onClick: () => (f.dir ? this.open('files', { path: f.path }) : this.open('filepreview', { path: f.path }, { push: true })) });
+    });
+    return y;
+  }
+
+  v_filepreview(ctx, T, p) {
+    const d = this.data.preview;
+    const path = this.params.path;
+    let y = 6;
+    const bw = (p.w - 48 - 20) / 3;
+    const btns = [
+      ['Download', () => openFile(path, { download: true })],
+      ['Open', () => openFile(path, { download: false })],
+      ['Summarize', () => this.h.assistant.send(`Read and summarize the file ${path}.`)],
+      ['To Google Drive', () => this.h.assistant.send(`Save ${path} to Google Drive (convert to Google format) and give me the link.`)],
+      ['To OneDrive', () => this.h.assistant.send(`Save ${path} to OneDrive and give me the link.`)],
+      ['Delete', () => this.h.confirmLocal(`Delete ${path}?`, async () => { await post('/api/files/delete', { path }); this.back(); this.load('files', this.stack.at(-1)?.params || {}); })],
+    ];
+    btns.forEach(([label, fn], i) => pillButton(ctx, T, p, 'b' + i, 24 + (i % 3) * (bw + 10), y + Math.floor(i / 3) * 40, bw, 32, label, fn, { size: 12, danger: label === 'Delete' }));
+    y += 88;
+    if (!d) return this.para(ctx, T, p, 'Loading preview…', y);
+    text(ctx, `${d.type.toUpperCase()} · ${fmtSize(d.size)} · ${new Date(d.modified).toLocaleString()}`, 26, y + 12, { size: 11.5, color: T.textFaint });
+    return this.para(ctx, T, p, d.preview, y + 22, { size: 12.5, color: T.text });
+  }
+
+  // ------------------------------------------------------------ Settings
+  v_settings(ctx, T, p) {
+    const tabs = [['appearance', 'Look'], ['voice', 'Voice'], ['integrations', 'Accounts'], ['privacy', 'Privacy'], ['display', 'Display'], ['device', 'Device']];
+    const tab = this.params.tab || 'appearance';
+    const tw = (p.w - 48) / tabs.length;
+    tabs.forEach(([id, label], i) => pillButton(ctx, T, p, 'tab' + id, 24 + i * tw, 4, tw - 6, 30, label, () => { this.params = { tab: id }; this.load('settings', this.params); this.scroll = 0; this.refresh(); }, { active: tab === id, size: 12 }));
+    let y = 48;
+    const opt = (id, label, options, cur, fn) => {
+      text(ctx, label, 26, y + 20, { size: 14, weight: 600, color: T.text });
+      const w = Math.min(96, (p.w - 210) / options.length);
+      options.forEach(([val, lab], i) => pillButton(ctx, T, p, id + val, p.w - 24 - (options.length - i) * (w + 6), y + 2, w, 28, lab, () => { fn(val); this.refresh(); }, { active: cur === val, size: 11.5 }));
+      y += 40;
+    };
+    const kv = (k, v, col) => { text(ctx, k, 26, y + 16, { size: 13, color: T.textDim }); text(ctx, String(v), p.w - 26, y + 16, { size: 13, weight: 600, color: col || T.text, align: 'right', maxWidth: 260 }); y += 26; };
+
+    if (tab === 'appearance') {
+      opt('theme', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']], prefs.theme, (v) => { savePrefs({ theme: v }); this.h.applyTheme(); });
+      const a = prefs.autoTheme;
+      const shift = (k, d) => { const [hh, mm] = a[k].split(':').map(Number); const h2 = (hh + d + 24) % 24; savePrefs({ autoTheme: { ...a, [k]: `${String(h2).padStart(2, '0')}:${String(mm).padStart(2, '0')}` } }); this.h.applyTheme(); };
+      for (const [k, label] of [['lightAt', 'Auto: light from'], ['darkAt', 'Auto: dark from']]) {
+        text(ctx, label, 26, y + 20, { size: 14, weight: 600, color: T.text });
+        pillButton(ctx, T, p, k + 'm', p.w - 170, y + 2, 40, 28, '−', () => shift(k, -1));
+        text(ctx, prefs.autoTheme[k], p.w - 95, y + 21, { size: 14, weight: 600, color: T.text, align: 'center' });
+        pillButton(ctx, T, p, k + 'p', p.w - 64, y + 2, 40, 28, '+', () => shift(k, 1));
+        y += 40;
+      }
+      y = this.para(ctx, T, p, 'The layout is identical in both themes. Your choice is saved on this headset.', y + 4, { size: 12 });
+    } else if (tab === 'voice') {
+      opt('vo', 'Answers', [[true, 'Voice only'], [false, 'Voice + text']], prefs.voiceOnly, (v) => { savePrefs({ voiceOnly: v }); if (v) this.h.assistant.caption(''); });
+      opt('bi', 'Interrupt Byte by speaking', [[true, 'On'], [false, 'Off']], prefs.bargeIn, (v) => savePrefs({ bargeIn: v }));
+      const s = this.data.settings, caps = state.caps;
+      opt('tp', 'Voice provider', [['fish', 'Fish Audio'], ['openai', 'OpenAI'], ['browser', 'Built-in']], s?.tts?.provider, async (v) => { this.data.settings = await post('/api/settings', { tts_provider: v }); this.refresh(); });
+      kv('Voice ID (reference_id)', s?.tts?.voice || 'not set');
+      pillButton(ctx, T, p, 'vid', 24, y + 2, 150, 30, 'Set voice ID', () => this.h.promptText('Fish Audio voice reference_id', s?.tts?.voice || '', async (v) => { if (v == null) return; this.data.settings = await post('/api/settings', { tts_voice_id: v }); this.refresh(); }), { size: 12 });
+      pillButton(ctx, T, p, 'vtest', 184, y + 2, 120, 30, 'Test voice', () => this.h.voice.speak(`Good evening, ${state.caps?.userTitle || 'Mahdi Sir'}. This is how I sound.`), { size: 12 });
+      y += 44;
+      kv('Speech recognition', caps?.stt ? `${caps.stt.provider} · ${caps.stt.ready ? 'ready' : 'API key missing'}` : '…', caps?.stt?.ready ? T.ok : T.warn);
+      kv('Reasoning model', caps ? `${caps.model} · ${caps.ai ? 'ready' : 'API key missing'}` : '…', caps?.ai ? T.ok : T.warn);
+      y = this.para(ctx, T, p, 'Say “Good morning, Bytestein” to wake me, then just talk; no wake word needed. “Goodnight, Bytestein” puts me to sleep. While asleep I listen only for the wake phrase.', y + 4, { size: 12 });
+    } else if (tab === 'integrations') {
+      const I = this.data.integrations;
+      if (!I) return this.para(ctx, T, p, 'Loading…', y);
+      for (const [id, info] of Object.entries(I)) {
+        const status = !info.configured ? 'Server not configured' : info.connected ? 'Connected' : 'Not connected';
+        text(ctx, info.label, 26, y + 18, { size: 14, weight: 600, color: T.text, maxWidth: 300 });
+        text(ctx, status, 26, y + 36, { size: 12, color: info.connected ? T.ok : info.configured ? T.textDim : T.warn });
+        if (info.configured) pillButton(ctx, T, p, 'c' + id, p.w - 140, y + 6, 116, 30, info.connected ? 'Disconnect' : 'Connect', () => this.h.connect(id, info.connected), { danger: info.connected, size: 12 });
+        y += 52;
+      }
+      y = this.para(ctx, T, p, 'Connecting opens the provider’s sign-in page in Quest Browser. Tokens are stored encrypted on your server only; Disconnect deletes them.', y + 4, { size: 12 });
+    } else if (tab === 'privacy') {
+      opt('loc', 'Location', [[true, 'On'], [false, 'Off']], prefs.locationEnabled, (v) => { savePrefs({ locationEnabled: v }); initLocation(); });
+      opt('cam', 'Camera for environment AI', [[true, 'On'], [false, 'Off']], prefs.cameraAI, (v) => { savePrefs({ cameraAI: v }); initCamera(); });
+      y = this.para(ctx, T, p, 'Camera frames are captured only when you ask a visual question, one frame at a time, sent to the AI for that answer and never saved to disk.', y, { size: 12 });
+      pillButton(ctx, T, p, 'clr', 24, y, 190, 32, 'Clear conversation', async () => { await del('/api/conversation'); this.h.assistant.caption('Conversation cleared.'); }, { size: 12 });
+      pillButton(ctx, T, p, 'mem', 224, y, 150, 32, 'Manage memory', () => this.open('memory', {}, { push: true }), { size: 12 });
+      y += 46;
+    } else if (tab === 'display') {
+      text(ctx, 'Interface distance', 26, y + 20, { size: 14, weight: 600, color: T.text });
+      pillButton(ctx, T, p, 'dm', p.w - 170, y + 2, 40, 28, '−', () => { savePrefs({ uiDistance: Math.max(1.0, +(prefs.uiDistance - 0.1).toFixed(2)) }); this.h.relayout(); });
+      text(ctx, `${prefs.uiDistance.toFixed(1)} m`, p.w - 95, y + 21, { size: 14, weight: 600, color: T.text, align: 'center' });
+      pillButton(ctx, T, p, 'dp', p.w - 64, y + 2, 40, 28, '+', () => { savePrefs({ uiDistance: Math.min(3.5, +(prefs.uiDistance + 0.1).toFixed(2)) }); this.h.relayout(); });
+      y += 40;
+      text(ctx, 'Interface scale', 26, y + 20, { size: 14, weight: 600, color: T.text });
+      pillButton(ctx, T, p, 'sm', p.w - 170, y + 2, 40, 28, '−', () => { savePrefs({ uiScale: Math.max(0.7, +(prefs.uiScale - 0.05).toFixed(2)) }); this.h.relayout(); });
+      text(ctx, `${Math.round(prefs.uiScale * 100)}%`, p.w - 95, y + 21, { size: 14, weight: 600, color: T.text, align: 'center' });
+      pillButton(ctx, T, p, 'sp', p.w - 64, y + 2, 40, 28, '+', () => { savePrefs({ uiScale: Math.min(1.4, +(prefs.uiScale + 0.05).toFixed(2)) }); this.h.relayout(); });
+      y += 44;
+      opt('fol', 'Dashboard in the headset', [[true, 'Follows me'], [false, 'Stays put']], prefs.followMe, (v) => savePrefs({ followMe: v }));
+      pillButton(ctx, T, p, 'rc', 24, y, 200, 32, 'Recenter in front of me', () => this.h.recenter(), { size: 12 });
+      y += 46;
+    } else if (tab === 'device') {
+      const info = deviceInfo(), xr = state.xr, B = state.battery;
+      kv('Headset', info.model);
+      kv('Browser', info.browser);
+      kv('Mixed reality (passthrough)', xr.arSupported == null ? 'checking' : xr.arSupported ? 'supported' : 'not supported');
+      kv('Immersive session', xr.active ? `${xr.mode} · ${xr.blend}` : 'not active');
+      kv('Tracking', xr.active ? `${xr.tracking || '6DoF'} · ${xr.hands} hand(s), ${xr.controllers} controller(s)` : '—');
+      kv('Battery API', B?.unsupported ? 'not exposed' : B ? `${Math.round(B.level * 100)}%${B.charging ? ' · charging' : ''}` : '…');
+      kv('Microphone', state.mic.available === false ? state.mic.error : state.mic.active ? 'active' : 'not started');
+      kv('Location', state.location?.error || (state.location ? 'granted' : prefs.locationEnabled ? 'pending' : 'off'));
+      kv('Headset cameras (web)', state.camera.permission);
+      kv('Room scan labels', state.scene ? Object.keys(state.scene.counts).join(', ') || 'none' : 'not available');
+    }
+    return y + 10;
+  }
+
+  // ------------------------------------------------------------ Messages
+  v_messages(ctx, T, p) {
+    let y = 6;
+    const bw = (p.w - 48 - 20) / 3;
+    pillButton(ctx, T, p, 'ms', 24, y, bw, 32, 'Summarize inbox', () => this.h.assistant.send('Summarize my emails. Most important first.'), { size: 12 });
+    pillButton(ctx, T, p, 'mu', 34 + bw, y, bw, 32, 'Needs reply', () => this.h.assistant.send('Which emails are still waiting for my reply?'), { size: 12 });
+    pillButton(ctx, T, p, 'mr', 44 + bw * 2, y, bw, 32, 'Refresh', () => { this.load('messages', {}); this.h.assistant.refreshMessages?.(); }, { size: 12 });
+    y += 46;
+    const d = this.data.messages;
+    if (!d) return this.para(ctx, T, p, 'Loading unread messages…', y);
+    if (d.errors && Object.keys(d.errors).length) y = this.para(ctx, T, p, 'Some accounts failed: ' + Object.entries(d.errors).map(([k, v]) => `${k}: ${v}`).join('; '), y, { size: 11.5, color: T.warn });
+    if (!d.messages.length) return this.para(ctx, T, p, 'No unread messages.', y);
+    d.messages.forEach((m, i) => {
+      y = this.row(ctx, T, p, 'm' + i, y, { iconName: 'mail', title: m.subject, subtitle: `${m.from.replace(/<.*>/, '').trim()} · ${m.snippet}`, badge: m.provider, h: 50,
+        onClick: () => this.h.assistant.send(`Summarize the ${m.provider} email with id ${m.id} ("${m.subject}") and tell me if it needs action.`) });
+    });
+    return y;
+  }
+
+  // ------------------------------------------------------------ Card from the AI
+  v_card(ctx, T, p) {
+    const c = this.params.card || {};
+    let y = 8;
+    if (c.body) y = this.para(ctx, T, p, c.body, y, { size: 13.5, color: T.text });
+    (c.items || []).forEach((it, i) => {
+      const click = it.url ? () => this.open('browser', { url: it.url }, { push: true }) : it.path ? () => this.open('filepreview', { path: it.path }, { push: true }) : null;
+      y = this.row(ctx, T, p, 'ci' + i, y, { iconName: it.url ? 'external-link' : it.path ? 'file' : null, title: it.title || '', subtitle: [it.subtitle, it.detail].filter(Boolean).join(' · '),
+        badge: it.badge, h: it.subtitle || it.detail ? 50 : 38, onClick: click });
+    });
+    return y;
+  }
+
+  // ------------------------------------------------------------ Open an app (when Quest blocked the voice-opened tab)
+  v_launch(ctx, T, p) {
+    const a = this.params.app || {};
+    let y = 14;
+    y = this.para(ctx, T, p, `${a.title} is ready. Pinch the button to open it in Quest Browser.`, y, { size: 15, color: T.text });
+    y += 10;
+    pillButton(ctx, T, p, 'launch', 24, y, p.w - 48, 64, `Open ${a.title}`, () => { this.h.openExternal(a.url); this.close(); }, { active: true, size: 20 });
+    return y + 80;
+  }
+
+  // ------------------------------------------------------------ Confirm
+  v_confirm(ctx, T, p) {
+    const pend = state.pending[0];
+    if (!pend) return this.para(ctx, T, p, 'Nothing to confirm.', 10);
+    let y = 10;
+    text(ctx, pend.summary, 26, y + 18, { size: 16, weight: 600, color: T.text, maxWidth: p.w - 52 });
+    y += 34;
+    const d = pend.details || {};
+    for (const [k, v] of Object.entries(d)) {
+      if (['provider', 'reply_to_message_id', 'event_id', 'draft_id'].includes(k) && !v) continue;
+      y = this.para(ctx, T, p, `${k.replace(/_/g, ' ')}: ${typeof v === 'string' ? v : JSON.stringify(v)}`.slice(0, 900), y, { size: 12.5 });
+    }
+    y += 8;
+    pillButton(ctx, T, p, 'yes', 24, y, 150, 38, 'Confirm', () => this.h.assistant.confirm(pend.id, true), { active: true });
+    pillButton(ctx, T, p, 'no', 184, y, 150, 38, 'Cancel', () => this.h.assistant.confirm(pend.id, false), { danger: true });
+    y += 50;
+    return this.para(ctx, T, p, 'You can also say “confirm” or “cancel”. Nothing happens until you do.', y, { size: 11.5, color: T.textFaint });
+  }
+
+  // ------------------------------------------------------------ Briefing
+  v_briefing(ctx, T, p) {
+    const d = this.params.data;
+    let y = 6;
+    const now = new Date();
+    text(ctx, now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), 26, y + 16, { size: 14, weight: 600, color: T.text });
+    y += 28;
+    if (!d) return this.para(ctx, T, p, 'Gathering your calendar, email, reminders, tasks and weather…', y);
+    const wx = d.weather;
+    if (wx) { y = this.section(ctx, T, 'Weather', y); y = this.para(ctx, T, p, `${wx.current.condition}, ${Math.round(wx.current.temperature)}°C (feels ${Math.round(wx.current.feelsLike)}°C). Today ${Math.round(wx.daily[0].min)}–${Math.round(wx.daily[0].max)}°C, ${wx.daily[0].precipProbability}% chance of rain.`, y, { color: T.text }); }
+    if (d.calendar) {
+      y = this.section(ctx, T, 'Schedule', y);
+      if (!d.calendar.length) y = this.para(ctx, T, p, 'No events today.', y);
+      d.calendar.forEach((e, i) => { y = this.row(ctx, T, p, 'e' + i, y, { iconName: 'calendar', title: e.title, subtitle: e.allDay ? 'All day' : `${fmtTime(e.start)}${e.location ? ' · ' + e.location : ''}`, badge: e.provider, h: 44 }); });
+    }
+    const rem = [...(d.reminders || []).map((r) => ({ t: r.text, s: fmtTime(r.due), icon: 'bell' })), ...(d.tasksDueOrOverdue || []).map((t) => ({ t: t.title, s: `Task due ${t.due?.slice(0, 10)}`, icon: 'list-todo' }))];
+    if (rem.length) { y = this.section(ctx, T, 'Reminders & tasks', y); rem.forEach((r, i) => { y = this.row(ctx, T, p, 'r' + i, y, { iconName: r.icon, title: r.t, subtitle: r.s, h: 42 }); }); }
+    if (d.importantEmails) {
+      y = this.section(ctx, T, `Important email${d.unread ? ` · ${d.unread.unread} unread` : ''}`, y);
+      if (!d.importantEmails.length) y = this.para(ctx, T, p, 'Nothing flagged important.', y);
+      d.importantEmails.slice(0, 8).forEach((m, i) => { y = this.row(ctx, T, p, 'm' + i, y, { iconName: 'mail', title: m.subject, subtitle: m.from.replace(/<.*>/, '').trim(), badge: m.provider, h: 44 }); });
+    }
+    if (d.battery && typeof d.battery === 'object') { y = this.section(ctx, T, 'Headset', y); y = this.para(ctx, T, p, `Battery ${d.battery.percent}%${d.battery.charging ? ', charging' : ''}.`, y, { color: T.text }); }
+    if (d.notConnected?.length) y = this.para(ctx, T, p, `Not connected: ${d.notConnected.join(', ')}. Connect them in Settings › Accounts.`, y + 4, { size: 12, color: T.warn });
+    return y;
+  }
+
+  // ------------------------------------------------------------ Memory / transcript / reminders
+  v_memory(ctx, T, p) {
+    let y = 6;
+    pillButton(ctx, T, p, 'mclr', 24, y, 160, 30, 'Delete all memory', () => this.h.confirmLocal('Delete all saved memories?', async () => { await del('/api/memory'); this.load('memory', {}); }), { danger: true, size: 12 });
+    y += 44;
+    const d = this.data.memory;
+    if (!d) return this.para(ctx, T, p, 'Loading…', y);
+    if (!d.items.length) return this.para(ctx, T, p, 'BYTESTEIN has not saved any memories yet.', y);
+    [...d.items].reverse().forEach((m, i) => {
+      y = this.row(ctx, T, p, 'mm' + i, y, { iconName: 'trash-2', title: m.text, subtitle: `${m.category} · ${new Date(m.created).toLocaleDateString()} · tap to delete`, h: 46,
+        onClick: async () => { await del(`/api/memory/${m.id}`); this.load('memory', {}); } });
+    });
+    return y;
+  }
+
+  v_transcript(ctx, T, p) {
+    const d = this.data.transcript;
+    let y = 6;
+    if (!d) return this.para(ctx, T, p, 'Loading…', y);
+    if (!d.transcript.length) return this.para(ctx, T, p, 'No conversation yet. Say “Byte” followed by a request.', y);
+    for (const t of d.transcript.slice(-40)) {
+      text(ctx, t.role === 'user' ? 'YOU' : 'BYTE', 26, y + 14, { size: 10.5, weight: 700, color: T.textFaint, spacing: 1 });
+      y = this.para(ctx, T, p, t.text, y + 16, { size: 13, color: t.role === 'user' ? T.textDim : T.text });
+    }
+    return y;
+  }
+
+  v_reminders(ctx, T, p) {
+    const d = this.data.reminders;
+    let y = 6;
+    if (!d) return this.para(ctx, T, p, 'Loading…', y);
+    if (!d.items.length) return this.para(ctx, T, p, 'No pending reminders. Try “Byte, remind me at 6 PM to call the bank.”', y);
+    d.items.forEach((r, i) => { y = this.row(ctx, T, p, 'rr' + i, y, { iconName: 'bell', title: r.text, subtitle: new Date(r.due).toLocaleString(), h: 44 }); });
+    return y;
+  }
+}

@@ -1,0 +1,316 @@
+// The dashboard panels, positioned exactly as in the reference image (coordinates in reference px).
+import { Panel, text, roundRectPath } from './glass.js';
+import { icon, messageBubble, batteryGlyph } from './icons.js';
+import { state, prefs } from './state.js';
+import { prayerTimes, nextPrayer, PRAYER_ROWS } from './prayer.js';
+import { weatherIcon } from './today.js';
+
+export const LAYOUT = {
+  header: { x: 475, y: 14, w: 310, h: 58, r: 29 },
+  clock: { x: 470, y: 74, w: 320, h: 72 },
+  mic: { x: 37, y: 25, w: 303, h: 128, r: 60 },
+  passthrough: { x: 917, y: 30, w: 308, h: 112, r: 56 },
+  screen: { x: 42, y: 178, w: 341, h: 302, r: 24 },
+  location: { x: 872, y: 153, w: 346, h: 252, r: 24 },
+  messages: { x: 35, y: 515, w: 320, h: 117, r: 30 },
+  nav: { x: 408, y: 537, w: 442, h: 85, r: 42 },
+  battery: { x: 1078, y: 506, w: 150, h: 131, r: 22 },
+  caption: { x: 380, y: 452, w: 500, h: 78 },
+  sphere: { cx: 633, cy: 320, r: 122 },
+  headset: { cx: 968, cy: 532, w: 160 },
+  globe: { cx: 1115, cy: 345, r: 110 },
+  window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
+};
+
+const fmtK = (n) => (n == null ? '?' : n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n));
+const hm = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+function fmtDur(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  if (h) return `${h}h ${m}m`;
+  if (m) return `${m}m`;
+  return `${Math.floor(sec)}s`;
+}
+
+export function buildDashboard(actions) {
+  const P = {};
+  const mk = (id, opts) => (P[id] = new Panel({ id, ...LAYOUT[id], ...opts }));
+
+  // ---------------- A. header capsule + live clock ----------------
+  mk('header', {
+    draw(ctx, T) {
+      text(ctx, 'BYTESTEIN', 155, 41, { size: 30, font: 'Michroma', weight: 400, spacing: 3.2, color: T.text, align: 'center' });
+    },
+  });
+  mk('clock', {
+    glass: false,
+    draw(ctx, T) {
+      const now = new Date();
+      let h = now.getHours();
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      const time = `${h}:${String(now.getMinutes()).padStart(2, '0')}`;
+      ctx.save();
+      ctx.shadowColor = T.name === 'dark' ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.6)';
+      ctx.shadowBlur = 8;
+      ctx.font = '600 35px Inter';
+      const tw = ctx.measureText(time).width;
+      ctx.font = '600 21px Inter';
+      const aw = ctx.measureText(ampm).width;
+      const x0 = 160 - (tw + 7 + aw) / 2;
+      text(ctx, time, x0, 40, { size: 35, weight: 600, color: T.text });
+      text(ctx, ampm, x0 + tw + 7, 40, { size: 21, weight: 600, color: T.text });
+      const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+      const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+      text(ctx, `${days[now.getDay()]}, ${months[now.getMonth()]} ${now.getDate()}, ${now.getFullYear()}`, 160, 64,
+        { size: 16, weight: 500, color: T.textDim, align: 'center', spacing: 0.6 });
+      ctx.restore();
+    },
+  });
+
+  // ---------------- B. microphone ----------------
+  mk('mic', {
+    draw(ctx, T, p) {
+      p.region('mic', 0, 0, p.w, p.h, () => actions.toggleMic());
+      ctx.beginPath();
+      ctx.arc(63, 64, 37, 0, Math.PI * 2);
+      ctx.strokeStyle = T.stroke;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      if (p.hover === 'mic') { ctx.fillStyle = T.hover; ctx.fill(); }
+      icon(ctx, 'mic', 46, 46, 34, T.text, 1.9);
+
+      const m = state.mic;
+      let label = 'MIC ACTIVE', dot = T.ok;
+      if (state.preview) { label = 'MIC OFF · PREVIEW'; dot = T.textFaint; }
+      else if (m.available === false) { label = m.error === 'denied' ? 'MIC BLOCKED' : 'NO MICROPHONE'; dot = T.bad; }
+      else if (!m.active) { label = 'TAP TO ENABLE MIC'; dot = T.textFaint; }
+      else if (prefs.micMuted) { label = 'MIC MUTED'; dot = T.bad; }
+      ctx.beginPath();
+      ctx.arc(141, 50, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = dot;
+      ctx.shadowColor = dot;
+      ctx.shadowBlur = 8;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      text(ctx, label, 153, 56, { size: 15, weight: 600, color: T.text, spacing: 0.3, maxWidth: 160 });
+
+      // the live sound bars are drawn by the GPU on top of this panel (wave.js), so this canvas only
+      // redraws when the label changes
+    },
+  });
+
+  // ---------------- C. passthrough ----------------
+  mk('passthrough', {
+    draw(ctx, T, p) {
+      const xr = state.xr;
+      const on = xr.active && xr.blend !== 'opaque';
+      p.region('pt', 0, 0, p.w, p.h, () => actions.togglePassthrough());
+      ctx.beginPath();
+      ctx.arc(41, 70, 30, 0, Math.PI * 2);
+      ctx.strokeStyle = T.stroke;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      if (p.hover === 'pt') { ctx.fillStyle = T.hover; ctx.fill(); }
+      icon(ctx, 'eye', 26, 55, 30, T.text, 2);
+      text(ctx, 'PASSTHROUGH VIEW', 83, 46, { size: 14.5, weight: 600, color: T.text, maxWidth: 160 });
+      // two live status lines, as in the reference (taken from the real XR session)
+      let l1, l2;
+      if (on) { l1 = 'Real-world camera feed active'; l2 = 'Pass-Through Mode'; }
+      else if (xr.active) { l1 = 'Immersive VR (no passthrough)'; l2 = 'Device reports opaque display'; }
+      else if (xr.arSupported) { l1 = 'Passthrough available'; l2 = 'Tap to enter Mixed Reality'; }
+      else if (xr.arSupported === false) { l1 = 'Passthrough not available'; l2 = ''; }
+      else { l1 = 'Checking headset…'; l2 = ''; }
+      text(ctx, l1, 83, 68, { size: 13, weight: 500, color: T.textDim, maxWidth: 210 });
+      text(ctx, l2, 83, 86, { size: 13, weight: 500, color: T.textDim, maxWidth: 210 });
+      const tx = 248, ty = 30, tw = 40, th = 21;
+      roundRectPath(ctx, tx, ty, tw, th, th / 2);
+      ctx.fillStyle = on ? T.toggleOn : T.track;
+      ctx.fill();
+      ctx.strokeStyle = T.strokeDim;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(on ? tx + tw - th / 2 : tx + th / 2, ty + th / 2, th / 2 - 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = on ? (T.name === 'dark' ? '#5b5d63' : '#ffffff') : T.knob;
+      ctx.fill();
+    },
+  });
+
+  // ---------------- D. today: AI usage left · weather · Shia prayer times ----------------
+  mk('screen', {
+    draw(ctx, T, p) {
+      const R = 316; // right edge for right-aligned text
+      const bar = (y, ratio) => {
+        roundRectPath(ctx, 33, y, 283, 5, 2.5); ctx.fillStyle = T.track; ctx.fill();
+        roundRectPath(ctx, 33, y, Math.max(5, 283 * Math.max(0, Math.min(1, ratio))), 5, 2.5);
+        ctx.fillStyle = ratio < 0.15 ? T.warn : T.fill; ctx.fill();
+      };
+      // AI usage, as the AI provider reports it
+      text(ctx, 'AI USAGE', 33, 50, { size: 15.5, weight: 600, color: T.text, spacing: 0.4 });
+      const U = state.usage;
+      if (U?.known) {
+        text(ctx, U.provider, R, 50, { size: 11.5, weight: 500, color: T.textFaint, align: 'right' });
+        let x = 33;
+        x += text(ctx, String(U.requestsLeft), x, 75, { size: 17, weight: 700, color: T.text });
+        text(ctx, ` of ${U.requestsLimit} requests left today`, x, 75, { size: 13.5, weight: 500, color: T.text });
+        bar(84, U.requestsLeft / Math.max(1, U.requestsLimit));
+        const reset = U.requestsResetIn ? ` · full again in ${fmtDur(U.requestsResetIn)}` : '';
+        text(ctx, `This minute: ${fmtK(U.tokensLeft)} of ${fmtK(U.tokensLimit)} tokens${reset}`, 33, 104, { size: 10.5, color: T.textDim, maxWidth: 283 });
+      } else {
+        text(ctx, U?.offline ? 'Server not connected' : 'Shows after the first answer', 33, 76, { size: 13.5, color: T.textDim });
+      }
+
+      // weather
+      const W = state.weather;
+      if (W?.current) {
+        icon(ctx, weatherIcon(W.current.condition), 31, 118, 26, T.text, 1.8);
+        let x = 66;
+        x += text(ctx, `${Math.round(W.current.temperature)}°`, x, 140, { size: 21, weight: 600, color: T.text });
+        text(ctx, '  ' + W.current.condition, x, 140, { size: 14, weight: 500, color: T.text, maxWidth: 160 });
+        const d = W.daily?.[0];
+        if (d) text(ctx, `H ${Math.round(d.max)}°  L ${Math.round(d.min)}°`, R, 140, { size: 12, color: T.textDim, align: 'right' });
+      } else {
+        icon(ctx, 'cloud-sun', 31, 118, 26, T.textFaint, 1.8);
+        const L = state.location;
+        text(ctx, W?.error ? 'Weather unavailable' : !L || L.error ? 'Weather needs your location' : 'Loading weather…', 66, 138, { size: 13.5, color: T.textDim });
+      }
+
+      // Shia (Ja'fari) prayer times for the live location
+      text(ctx, 'PRAYER TIMES', 33, 180, { size: 15.5, weight: 600, color: T.text, spacing: 0.4 });
+      text(ctx, 'Shia · Ja’fari', R, 180, { size: 11.5, weight: 500, color: T.textFaint, align: 'right' });
+      const L = state.location;
+      if (!L || L.error) { text(ctx, 'Needs your location', 33, 210, { size: 13.5, color: T.textDim }); return; }
+      const now = new Date();
+      const t = prayerTimes(L.lat, L.lon, now), nx = nextPrayer(L.lat, L.lon, now);
+      PRAYER_ROWS.forEach(([k, name], i) => {
+        const cx = 33 + (i % 3) * 96, cy = 194 + Math.floor(i / 3) * 46;
+        const isNext = !nx.tomorrow && nx.key === k;
+        if (isNext) { roundRectPath(ctx, cx - 7, cy - 1, 90, 42, 10); ctx.fillStyle = T.active; ctx.fill(); }
+        text(ctx, name, cx, cy + 13, { size: 11.5, weight: 500, color: isNext ? T.text : T.textDim });
+        text(ctx, t[k] ? hm(t[k]) : '—', cx, cy + 33, { size: 15.5, weight: 600, color: T.text });
+      });
+      const mins = Math.max(0, Math.round((nx.time - now) / 60000));
+      text(ctx, `Next: ${nx.name}${nx.tomorrow ? ' (tomorrow)' : ''} in ${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m`, 33, 291, { size: 11, weight: 500, color: T.textFaint });
+    },
+  });
+
+  // ---------------- E. location (globe is a real 3D mesh layered on top) ----------------
+  mk('location', {
+    draw(ctx, T, p) {
+      p.region('loc', 0, 0, p.w, 110, () => actions.openWindow('settings', { tab: 'privacy' }));
+      text(ctx, 'LOCATION', 21, 51, { size: 18, weight: 600, color: T.text, spacing: 0.3 });
+      icon(ctx, 'map-pin', 20, 72, 26, T.text, 2);
+      const L = state.location;
+      let label;
+      if (!prefs.locationEnabled) label = 'Location off';
+      else if (!L) label = 'Locating…';
+      else if (L.error) label = L.error === 'denied' ? 'Permission denied' : 'Location unavailable';
+      else label = L.label || `${L.lat.toFixed(2)}°, ${L.lon.toFixed(2)}°`;
+      text(ctx, label, 58, 91, { size: 16, weight: 500, color: T.text, maxWidth: 270 });
+      if (L && !L.error && L.accuracy) text(ctx, `LIVE · ±${L.accuracy < 1000 ? Math.round(L.accuracy) + ' m' : (L.accuracy / 1000).toFixed(0) + ' km'}`, 58, 109, { size: 10.5, color: T.textFaint });
+    },
+  });
+
+  // ---------------- F. messages ----------------
+  mk('messages', {
+    draw(ctx, T, p) {
+      p.region('msg', 0, 0, p.w, p.h, () => actions.openWindow('messages'));
+      if (p.hover === 'msg') { roundRectPath(ctx, 2, 2, p.w - 4, p.h - 4, p.r); ctx.fillStyle = T.hover; ctx.fill(); }
+      messageBubble(ctx, 29, 30, 42, 42, T.bubbleFill, T.bubbleDots);
+      text(ctx, 'MESSAGES', 88, 47, { size: 18, weight: 600, color: T.text, spacing: 0.3 });
+      const M = state.messages;
+      let line, preview = '';
+      if (!M) line = 'Checking…';
+      else if (M.error) line = 'Mail unavailable';
+      else if (!M.connected?.length) { line = 'No mail connected'; preview = 'Connect Gmail or Outlook in Settings'; }
+      else {
+        line = M.unread === 0 ? 'No new messages' : `${M.unread} new message${M.unread === 1 ? '' : 's'}`;
+        if (M.latest) preview = `${(M.latest.from || '').replace(/<.*>/, '').trim()}: ${M.latest.subject}`;
+      }
+      text(ctx, line, 88, 80, { size: 16, weight: 500, color: T.text, maxWidth: 180 });
+      if (preview) text(ctx, preview, 88, 100, { size: 11, weight: 500, color: T.textDim, maxWidth: 185 });
+      icon(ctx, 'chevron-right', 276, 44, 30, T.text, 2);
+    },
+  });
+
+  // ---------------- G. navigation ----------------
+  const NAV = [
+    { id: 'apps', label: 'Apps', icon: 'layout-grid', cx: 71 },
+    { id: 'browser', label: 'Browser', icon: 'globe', cx: 172 },
+    { id: 'files', label: 'Files', icon: 'folder', cx: 272 },
+    { id: 'settings', label: 'Settings', icon: 'settings', cx: 371 },
+  ];
+  mk('nav', {
+    draw(ctx, T, p) {
+      for (const n of NAV) {
+        const hov = p.region(n.id, n.cx - 46, 6, 92, 73, () => actions.openWindow(n.id));
+        const act = state.window === n.id;
+        if (hov || act) {
+          roundRectPath(ctx, n.cx - 44, 8, 88, 69, 30);
+          ctx.fillStyle = act ? T.active : T.hover;
+          ctx.fill();
+        }
+        icon(ctx, n.icon, n.cx - 17, 15, 34, T.text, 1.7);
+        text(ctx, n.label, n.cx, 72, { size: 14, weight: 500, color: T.text, align: 'center' });
+      }
+    },
+  });
+
+  // ---------------- H. battery ----------------
+  mk('battery', {
+    draw(ctx, T, p) {
+      text(ctx, 'BATTERY', 22, 28, { size: 14, weight: 600, color: T.text, spacing: 0.4 });
+      const B = state.battery;
+      if (!B) { text(ctx, '…', 67, 74, { size: 26, weight: 600, color: T.text }); return; }
+      if (B.unsupported) {
+        batteryGlyph(ctx, 22, 44, 27, 48, null, T.text, T.fill, false);
+        text(ctx, 'N/A', 64, 74, { size: 24, weight: 600, color: T.text });
+        text(ctx, 'Not exposed by', 64, 92, { size: 10.5, color: T.textDim });
+        text(ctx, 'this browser', 64, 105, { size: 10.5, color: T.textDim });
+        return;
+      }
+      const pct = Math.round(B.level * 100);
+      batteryGlyph(ctx, 22, 44, 27, 48, B.level, T.text, pct <= 15 ? T.bad : T.fill, B.charging);
+      text(ctx, `${pct}%`, 64, 75, { size: 27, weight: 600, color: T.text });
+      // charging, or the time left when the headset reports it (as in the reference), else "Not charging"
+      const left = !B.charging && Number.isFinite(B.dischargingTime) && B.dischargingTime > 0 ? `≈ ${fmtDur(B.dischargingTime)}` : '';
+      text(ctx, B.charging ? 'Charging' : left || 'Not charging', 64, 96, { size: 13, weight: 600, color: B.charging ? T.ok : T.textDim, maxWidth: 86 });
+      roundRectPath(ctx, 22, 110, 96, 5, 2.5);
+      ctx.fillStyle = T.track;
+      ctx.fill();
+      roundRectPath(ctx, 22, 110, Math.max(5, 96 * B.level), 5, 2.5);
+      ctx.fillStyle = T.fill;
+      ctx.fill();
+    },
+  });
+
+  // ---------------- caption under the sphere (no panel; it's the assistant's voice) ----------------
+  mk('caption', {
+    glass: false,
+    draw(ctx, T, p) {
+      const msg = state.caption, status = state.status;
+      ctx.save();
+      ctx.shadowColor = T.name === 'dark' ? 'rgba(0,0,0,0.7)' : 'rgba(255,255,255,0.8)';
+      ctx.shadowBlur = 6;
+      if (status) text(ctx, status, p.w / 2, 14, { size: 11.5, weight: 600, color: T.textDim, align: 'center', spacing: 1.2 });
+      if (msg) {
+        ctx.font = '500 15px Inter';
+        const lines = [];
+        const words = msg.split(/\s+/);
+        let line = '';
+        for (const w of words) {
+          const t = line ? line + ' ' + w : w;
+          if (ctx.measureText(t).width > p.w - 20 && line) { lines.push(line); line = w; } else line = t;
+        }
+        lines.push(line);
+        const show = lines.length > 3 ? ['…' + lines.slice(-3)[0], ...lines.slice(-2)] : lines;
+        show.forEach((l, i) => text(ctx, l, p.w / 2, 36 + i * 19, { size: 15, weight: state.captionRole === 'user' ? 400 : 500,
+          color: state.captionRole === 'user' ? T.textDim : T.text, align: 'center' }));
+      }
+      ctx.restore();
+    },
+  });
+
+  return P;
+}

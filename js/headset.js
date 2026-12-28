@@ -1,0 +1,184 @@
+// Floating Quest 3-style headset beside the battery panel, seen in 3/4 view as in the reference.
+// Built from code: off-white curved visor with an infinity mark, dark knit face cushion, white side arms with hinges,
+// a grey knit halo strap and top strap, studio reflections and a soft shadow.
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+function roundedRect(w, h, r) {
+  const s = new THREE.Shape();
+  const x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);
+  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h);
+  s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+function pill(w, h) {
+  const s = new THREE.Shape();
+  const r = w / 2, y0 = -h / 2 + r, y1 = h / 2 - r;
+  s.absarc(0, y1, r, 0, Math.PI, false);
+  s.absarc(0, y0, r, Math.PI, Math.PI * 2, false);
+  return s;
+}
+
+/** Bend a geometry so its sides sweep backwards like the Quest 3 visor. */
+function curve(geo, k, ky = 0.18) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) - k * p.getX(i) * p.getX(i) - ky * p.getY(i) * p.getY(i));
+  p.needsUpdate = true;
+  return geo;
+}
+
+/** Studio reflections (three.js RoomEnvironment: soft boxes in a room) so plastic and fabric shade like a product photo. */
+function studioEnv(renderer) {
+  const pm = new THREE.PMREMGenerator(renderer);
+  const tex = pm.fromScene(new RoomEnvironment(), 0.03).texture;
+  pm.dispose();
+  return tex;
+}
+
+/** Fine woven-fabric relief (procedural), used as a bump map on the face cushion and strap. */
+function weave(size = 256) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const x = c.getContext('2d');
+  const img = x.createImageData(size, size);
+  for (let yy = 0; yy < size; yy++) for (let xx = 0; xx < size; xx++) {
+    const v = 128 + 38 * Math.sin(xx * 1.6) * Math.sin(yy * 1.6) + (Math.random() - 0.5) * 60;
+    const o = (yy * size + xx) * 4;
+    img.data[o] = img.data[o + 1] = img.data[o + 2] = v; img.data[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(6, 3);
+  return t;
+}
+
+/** Very faint surface grain so the plastic isn't perfectly smooth CG white. */
+function grain(size = 128) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const x = c.getContext('2d');
+  const img = x.createImageData(size, size);
+  for (let k = 0; k < size * size; k++) { const v = 128 + (Math.random() - 0.5) * 50; img.data[k * 4] = img.data[k * 4 + 1] = img.data[k * 4 + 2] = v; img.data[k * 4 + 3] = 255; }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(4, 4);
+  return t;
+}
+
+/** Soft round shadow texture (darkest in the middle). */
+function shadowTex() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(0.45, 'rgba(0,0,0,0.25)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+export function buildHeadset(renderer) {
+  const root = new THREE.Group();
+  const g = new THREE.Group();
+  root.add(g);
+  const envMap = renderer ? studioEnv(renderer) : null;
+
+  const isDom = typeof document !== 'undefined';
+  const grainMap = isDom ? grain() : null, weaveMap = isDom ? weave() : null;
+  // off-white matte plastic with a light clearcoat, like the real shell (pure white looks like a cartoon)
+  const white = new THREE.MeshPhysicalMaterial({ color: 0xcfd1d4, roughness: 0.5, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.28,
+    bumpMap: grainMap, bumpScale: 0.15, envMap, envMapIntensity: 1.0 });
+  // dark knit face cushion and light-grey knit strap, with a soft fabric sheen
+  const fabric = new THREE.MeshPhysicalMaterial({ color: 0x3a3c40, roughness: 0.95, sheen: 0.6, sheenColor: new THREE.Color(0x9a9da3), sheenRoughness: 0.8,
+    bumpMap: weaveMap, bumpScale: 0.6, envMap, envMapIntensity: 0.45 });
+  const strapMat = new THREE.MeshPhysicalMaterial({ color: 0xb4b7bc, roughness: 0.9, sheen: 0.5, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.7,
+    bumpMap: weaveMap, bumpScale: 0.5, side: THREE.DoubleSide, envMap, envMapIntensity: 0.5 });
+  const gap = new THREE.MeshStandardMaterial({ color: 0x141517, roughness: 0.7, envMap, envMapIntensity: 0.3 });
+
+  // --- visor shell: wide rounded rectangle, deep bevel, sides bent backwards
+  const W = 1.0, H = 0.5, D = 0.34, BT = 0.05, BEND = 0.2;
+  const shellGeo = new THREE.ExtrudeGeometry(roundedRect(W, H, 0.21), { depth: D, bevelEnabled: true, bevelThickness: BT + 0.02, bevelSize: 0.05, bevelSegments: 14, curveSegments: 40 });
+  shellGeo.translate(0, 0, -D / 2);
+  curve(shellGeo, BEND);
+  g.add(new THREE.Mesh(shellGeo, white));
+  const frontZ = (x) => D / 2 + BT + 0.02 - BEND * x * x;
+
+  // --- infinity logo on the smooth front, as in the reference
+  const lem = new THREE.Curve();
+  lem.getPoint = (t, out = new THREE.Vector3()) => {
+    const a = t * Math.PI * 2, d = 1 + Math.sin(a) ** 2;
+    return out.set((0.11 * Math.cos(a)) / d, (0.11 * Math.sin(a) * Math.cos(a)) / d * 1.25, 0);
+  };
+  const logoMat = new THREE.MeshPhysicalMaterial({ color: 0x5d6068, roughness: 0.3, metalness: 0.2, clearcoat: 1, envMap, envMapIntensity: 1.2 });
+  const logoMesh = new THREE.Mesh(new THREE.TubeGeometry(lem, 160, 0.013, 12, true), logoMat);
+  logoMesh.position.set(0, 0.0, frontZ(0) + 0.006);
+  g.add(logoMesh);
+
+  // --- face cushion (light grey fabric) behind the shell
+  const faceGeo = new THREE.ExtrudeGeometry(roundedRect(0.9, 0.46, 0.19), { depth: 0.1, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.025, bevelSegments: 6, curveSegments: 24 });
+  faceGeo.translate(0, -0.01, -0.05);
+  curve(faceGeo, BEND * 1.1);
+  const face = new THREE.Mesh(faceGeo, fabric);
+  face.position.z = -D / 2 - BT - 0.06;
+  g.add(face);
+
+  // --- dark seam between the shell and the cushion (the shadowed gap you see on the real headset)
+  const seamShape = roundedRect(W + 0.07, H + 0.07, 0.2);
+  seamShape.holes.push(roundedRect(W - 0.06, H - 0.06, 0.15));
+  const seamGeo = new THREE.ExtrudeGeometry(seamShape, { depth: 0.03, bevelEnabled: false, curveSegments: 32 });
+  curve(seamGeo, BEND);
+  const seam = new THREE.Mesh(seamGeo, gap);
+  seam.position.z = -D / 2 - BT - 0.02;
+  g.add(seam);
+
+  // --- white side arms running back from the visor
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new RoundedBoxGeometry(0.055, 0.13, 0.56, 4, 0.026), white);
+    arm.position.set(s * 0.5, 0.0, -0.5);
+    arm.rotation.y = s * 0.06;
+    g.add(arm);
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 24), gap); // dark hinge where arm meets strap
+    hinge.rotation.z = Math.PI / 2;
+    hinge.position.set(s * 0.52, 0.0, -0.78);
+    g.add(hinge);
+  }
+
+  // --- white halo strap around the back of the head
+  const strap = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.16, 96, 1, true), strapMat);
+  strap.scale.set(0.53, 1, 0.6);
+  strap.position.set(0, 0.0, -0.97);
+  g.add(strap);
+  // --- top strap arching from the visor over the head to the halo
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.15, 64, 1, true, 0, Math.PI), strapMat);
+  top.rotation.z = Math.PI / 2; // axis along x: the band arches in the y-z plane
+  top.scale.set(0.38, 1, 0.52);
+  top.position.set(0, 0.12, -0.5);
+  g.add(top);
+
+  g.position.z = 0.45; // pivot near the visor so it floats nicely
+  g.scale.setScalar(0.92);
+  const body = new THREE.Group();
+  root.remove(g); body.add(g); root.add(body);
+  body.rotation.set(0.2, 0, 0.03);
+  root.rotation.set(0, -0.75, 0);
+
+  // soft shadow on an imaginary surface below, so it sits in the room instead of looking pasted on
+  if (isDom) {
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.25), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, opacity: 0.55, toneMapped: false }));
+    sh.rotation.x = -Math.PI / 2;
+    sh.position.set(0, -0.55, -0.15);
+    sh.renderOrder = -1;
+    root.add(sh);
+  }
+  return root;
+}

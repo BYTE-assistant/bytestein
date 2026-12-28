@@ -1,0 +1,253 @@
+// Conversation orchestration: wake word, Good Morning / Goodnight, confirmations, AI turns and UI actions.
+import { state, set, prefs, savePrefs } from './state.js';
+import { post, get } from './api.js';
+import { deviceContext, captureFrame } from './device.js';
+import { openCommand, findApp } from './apps.js';
+
+// The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
+const W = '(?:(?:byte|bite|bight|bye|by|buy)[\\s-]*(?:stein|steen|stine|styne|stain)|bytestein|bitestein|byte|bite|bight|bytes)';
+// For the wake and sleep phrases, be forgiving: recognisers write "by Testine", "Beit Stein", "Bitestine"…
+// so accept up to two words ending in -stein / -stine / -steen, or just "Byte".
+const GW = "(?:(?:[a-z']+[\\s-]+)?[a-z]*(?:stein|steen|stine|styne|stain|stien)|byte|bite|bight)";
+const RE = {
+  wakeStart: new RegExp(`^\\s*(?:hey|hi|ok|okay|yo)?[\\s,]*${W}\\b[\\s,.!:?-]*`, 'i'),
+  wakeEnd: new RegExp(`[\\s,]+${W}[\\s.!?]*$`, 'i'),
+  morning: new RegExp(`good\\s*morning[\\s,]*${GW}\\b`, 'i'),
+  night: new RegExp(`good\\s*night[\\s,]*${GW}\\b|${W}[\\s,]*good\\s*night`, 'i'),
+  yes: /^\s*(yes|yeah|yep|confirm(ed)?|do it|go ahead|send it|delete it|proceed|approved?|please do|affirmative)\b/i,
+  no: /^\s*(no|nope|cancel|don'?t|stop|abort|never ?mind|negative)\b/i,
+  look: /(what('?s| is) (in front of|around) me|what am i looking at|describe (this|the) room|what object|identify (this|that|the) |what('?s| is) written|read (that|this|the) (screen|sign|text|label)|what do you see)/i,
+  stop: /^\s*(stop|be quiet|shut up|silence|enough)\s*[.!]?\s*$/i,
+};
+
+export class Assistant {
+  constructor({ voice, ui }) {
+    this.voice = voice;
+    this.ui = ui;
+    this.busy = false;
+    this.abort = null;
+  }
+
+  get title() { return state.caps?.userTitle || 'Mahdi Sir'; }
+
+  // Voice-only mode: Byte's answers are heard, not read. The status line (LISTENING, THINKING…) still shows.
+  caption(text, role = 'assistant') { set({ caption: prefs.voiceOnly ? '' : text, captionRole: role }); }
+
+  // ------------------------------------------------------------ entry points
+  async onUtterance(text, err) {
+    if (err) {
+      if (err.status === 503) this.status(err.message || 'Speech recognition is not configured', 4000);
+      return;
+    }
+    text = text.trim();
+    if (!text) return;
+
+      // Asleep: the ONLY thing that wakes BYTESTEIN is "Good morning, Bytestein". Everything else is ignored.
+    if (state.sleep) {
+      if (RE.morning.test(text)) return this.goodMorning(text);
+      return;
+    }
+    // Pending confirmation can be answered by voice without the wake word.
+    if (state.pending.length && (RE.yes.test(text) || RE.no.test(text))) {
+      this.caption(text, 'user');
+      return this.confirm(state.pending[0].id, RE.yes.test(text));
+    }
+    if (RE.morning.test(text)) return this.goodMorning(text);
+    if (RE.night.test(text)) return this.goodnight();
+
+    // Awake: everything you say is for BYTESTEIN (no wake word needed) until "Goodnight, Bytestein".
+    const command = text.replace(RE.wakeStart, '').replace(RE.wakeEnd, '').trim();
+    if (!command) { // just "Byte?"
+      this.openConversation(9000);
+      this.caption('Yes, ' + this.title + '?');
+      await this.voice.speak('Yes, ' + this.title + '?');
+      this.openConversation(9000);
+      return;
+    }
+    if (RE.stop.test(command)) { this.voice.stopSpeaking(); return; }
+    const name = openCommand(command);
+    const app = name && findApp(name);
+    if (app) return this.openApp(app, command); // instant: no AI round trip
+    await this.send(command, { look: RE.look.test(command) });
+  }
+
+  /** "Open YouTube": BYTESTEIN sections open in the dashboard; web apps open in a Quest Browser tab. */
+  async openApp(app, said) {
+    this.caption(said, 'user');
+    if (app.internal) {
+      this.ui.openWindow(app.view);
+      await this.voice.speak(`${app.title}, ${this.title}.`);
+      return;
+    }
+    if (this.ui.openExternal(app.url)) {
+      await this.voice.speak(`Opening ${app.title}, ${this.title}!`);
+    } else { // Quest only opens new tabs after a tap, so offer one big button
+      this.ui.openWindow('launch', { app });
+      await this.voice.speak(`${app.title} is ready, ${this.title}. Pinch the button to open it.`);
+    }
+  }
+
+  onBargeIn() {
+    this.abort?.abort();
+    this.openConversation(9000);
+    this.status('Listening…', 1500);
+  }
+
+  /** Push-to-talk / tap on the sphere. */
+  tap() {
+    if (state.preview) { this.status('PREVIEW · TALKING TO BYTESTEIN NEEDS YOUR SERVER', 4000); return; }
+    if (state.sleep) { this.status('SLEEP MODE · SAY “GOOD MORNING, BYTESTEIN”', 4000); return; }
+    if (state.assistant === 'speaking') { this.voice.stopSpeaking(); }
+    this.openConversation(9000);
+    this.status(prefs.voiceMode === 'push' ? 'Listening… speak now' : 'Listening…', 3000);
+  }
+
+  openConversation(ms) { set({ conversationOpenUntil: Date.now() + ms }); }
+
+  status(msg, ms = 0) {
+    set({ status: msg });
+    clearTimeout(this.statusTimer);
+    if (ms) this.statusTimer = setTimeout(() => set({ status: '' }), ms);
+  }
+
+  // ------------------------------------------------------------ AI turns
+  async send(text, { look = false, image = null, silent = false } = {}) {
+    this.caption(text, 'user');
+    this.abort?.abort();
+    const ctrl = new AbortController();
+    this.abort = ctrl;
+    set({ assistant: 'thinking' });
+    this.status('THINKING');
+    try {
+      if (look && !image) image = await this.tryCapture();
+      const r = await post('/api/chat', { text, device: deviceContext(), image }, { signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
+      await this.handle(r, { silent });
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      console.error(e);
+      set({ assistant: 'listening' });
+      const msg = e.status === 401 ? 'The headset is not paired with the server.' : `I couldn't reach the server, ${this.title}.`;
+      this.caption(msg);
+      this.voice.speak(msg);
+    } finally {
+      if (this.abort === ctrl) this.abort = null;
+      this.status('');
+    }
+  }
+
+  async tryCapture() {
+    if (!prefs.cameraAI) return null;
+    if (state.caps?.vision === false) return null; // this brain can't see images: never switch the camera on
+    this.status('CAPTURING ONE CAMERA FRAME');
+    try { return await captureFrame(); } catch (e) {
+      this.status(e.message, 4000);
+      return null;
+    }
+  }
+
+  async handle(r, { silent = false } = {}) {
+    if (r.pending?.length) set({ pending: [...state.pending, ...r.pending] });
+    if (!prefs.voiceOnly) for (const c of r.cards || []) this.ui.showCard(c);
+    if (r.pending?.length) this.ui.openWindow('confirm');
+    if (r.files?.length) this.ui.notifyFiles(r.files);
+    let followImage = null;
+    for (const a of r.actions || []) {
+      if (a.action === 'capture_camera') followImage = await this.tryCapture();
+      else this.ui.runAction(a);
+    }
+    this.caption(r.reply);
+    set({ assistant: state.sleep ? 'sleep' : 'listening' });
+    if (!silent) await this.voice.speak(r.reply);
+    this.openConversation(10000);
+    if (followImage) await this.send('[Camera frame attached as requested.]', { image: followImage });
+    else if ((r.actions || []).some((a) => a.action === 'capture_camera')) {
+      await this.send('[The camera frame could not be captured on this device or permission was not granted.]');
+    }
+  }
+
+  async confirm(id, approve) {
+    set({ pending: state.pending.filter((p) => p.id !== id) });
+    if (!state.pending.length && state.window === 'confirm') this.ui.closeWindow();
+    set({ assistant: 'thinking' });
+    this.status(approve ? 'CONFIRMED' : 'CANCELLED', 1500);
+    try {
+      const r = await post('/api/confirm', { id, approve, device: deviceContext() });
+      await this.handle(r);
+    } catch (e) {
+      set({ assistant: 'listening' });
+      this.caption(`That action failed: ${e.message}`);
+    }
+  }
+
+  // ------------------------------------------------------------ routines
+  async goodMorning() {
+    if (state.sleep) this.wake(false);
+    const greet = `Good morning, ${this.title}.`;
+    this.caption(greet);
+    if (!prefs.voiceOnly) this.ui.openWindow('briefing', { loading: true });
+    const speaking = this.voice.speak(greet);
+    set({ assistant: 'thinking' });
+    this.status('PREPARING YOUR BRIEFING');
+    try {
+      const [r] = await Promise.all([post('/api/briefing', { device: deviceContext() }), speaking]);
+      if (!prefs.voiceOnly) this.ui.openWindow('briefing', { data: r.data });
+      await this.handle({ ...r, cards: [] });
+    } catch (e) {
+      set({ assistant: 'listening' });
+      const msg = e.status === 401 ? 'The headset is not paired with the server.' : `I couldn't prepare the briefing: ${e.message}`;
+      this.caption(msg);
+      await this.voice.speak(msg);
+    } finally { this.status(''); }
+  }
+
+  async goodnight() {
+    const msg = `Goodnight, ${this.title}.`;
+    this.caption(msg);
+    await this.voice.speak(msg);
+    this.sleep();
+  }
+
+  sleep() {
+    this.abort?.abort();
+    this.ui.closeWindow();
+    set({ sleep: true, assistant: 'sleep', caption: '', status: 'SLEEP MODE · SAY “GOOD MORNING, BYTESTEIN”' });
+    this.voice.applyMute();
+    this.ui.applyTheme();
+  }
+
+  wake(greet) {
+    set({ sleep: false, assistant: 'listening', status: '' });
+    this.refreshMessages?.(); // mail isn't checked while asleep, so check as soon as BYTESTEIN wakes
+    this.voice.applyMute();
+    this.ui.applyTheme();
+    if (greet) { const m = `Welcome back, ${this.title}.`; this.caption(m); this.voice.speak(m); }
+  }
+
+  // ------------------------------------------------------------ background (kept minimal; reminders survive sleep)
+  startBackground() {
+    const reminders = async () => {
+      try {
+        const { due } = await get('/api/reminders/due');
+        for (const r of due) {
+          const msg = `Reminder, ${this.title}: ${r.text}`;
+          this.ui.showCard({ title: 'Reminder', body: r.text });
+          this.caption(msg);
+          await this.voice.speak(msg);
+        }
+      } catch { /* offline */ }
+    };
+    const messages = async () => {
+      if (state.sleep) return; // no unnecessary background work while asleep
+      try { set({ messages: await get('/api/messages/summary') }); } catch (e) { set({ messages: { error: e.message } }); }
+    };
+    setInterval(reminders, 30000);
+    setInterval(messages, 120000);
+    reminders();
+    messages();
+    this.refreshMessages = messages;
+  }
+}
+
+export { RE as INTENTS };
+export function setVoiceMode(m) { savePrefs({ voiceMode: m }); }
