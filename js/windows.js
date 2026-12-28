@@ -93,7 +93,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -191,7 +191,7 @@ export class Windows {
     let y = this.section(ctx, T, 'BYTESTEIN', 4);
     y = this.grid(ctx, T, p, tiles, y);
     y = this.section(ctx, T, 'Apps · say “open” and the name', y + 6);
-    y = this.grid(ctx, T, p, WEB_APPS.map((a) => ({ ...a, run: () => this.h.openExternal(a.url) })), y);
+    y = this.grid(ctx, T, p, WEB_APPS.map((a) => ({ ...a, run: () => (a.always ? this.open('launch', { app: a }, { push: true }) : this.h.openExternal(a.url)) })), y);
     return this.para(ctx, T, p, 'These open in Quest Browser. Installed Quest games and apps can’t be started by a web app; open those from your Quest library.', y + 4, { size: 11.5, color: T.textFaint });
   }
 
@@ -424,9 +424,10 @@ export class Windows {
   v_launch(ctx, T, p) {
     const a = this.params.app || {};
     let y = 14;
-    y = this.para(ctx, T, p, `${a.title} is ready. Pinch the button to open it in Quest Browser.`, y, { size: 15, color: T.text });
+    if (a.note) for (const part of a.note.split('\n\n')) { y = this.para(ctx, T, p, part, y, { size: 13.5, color: T.text }); y += 8; }
+    else y = this.para(ctx, T, p, `${a.title} is ready. Pinch the button to open it in Quest Browser.`, y, { size: 15, color: T.text });
     y += 10;
-    pillButton(ctx, T, p, 'launch', 24, y, p.w - 48, 64, `Open ${a.title}`, () => { this.h.openExternal(a.url); this.close(); }, { active: true, size: 20 });
+    pillButton(ctx, T, p, 'launch', 24, y, p.w - 48, 64, a.note ? `Open ${a.title} Web` : `Open ${a.title}`, () => { this.h.openExternal(a.url); this.close(); }, { active: true, size: 20 });
     return y + 80;
   }
 

@@ -13,10 +13,10 @@ export const LAYOUT = {
   screen: { x: 42, y: 178, w: 341, h: 302, r: 24 },
   location: { x: 872, y: 153, w: 346, h: 252, r: 24 },
   messages: { x: 35, y: 515, w: 320, h: 117, r: 30 },
-  nav: { x: 408, y: 537, w: 442, h: 85, r: 42 },
+  nav: { x: 409, y: 537, w: 442, h: 85, r: 42 }, // centred on x = 630, like the title, clock and sphere
   battery: { x: 1078, y: 506, w: 150, h: 131, r: 22 },
   caption: { x: 380, y: 452, w: 500, h: 78 },
-  sphere: { cx: 633, cy: 320, r: 122 },
+  sphere: { cx: 630, cy: 320, r: 122 },
   headset: { cx: 968, cy: 532, w: 160 },
   globe: { cx: 1115, cy: 345, r: 110 },
   window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
@@ -245,8 +245,8 @@ export function buildDashboard(actions) {
   // ---------------- G. navigation ----------------
   const NAV = [
     { id: 'apps', label: 'Apps', icon: 'layout-grid', cx: 71 },
-    { id: 'browser', label: 'Browser', icon: 'globe', cx: 172 },
-    { id: 'files', label: 'Files', icon: 'folder', cx: 272 },
+    { id: 'browser', label: 'Browser', icon: 'globe', cx: 171 },
+    { id: 'files', label: 'Files', icon: 'folder', cx: 271 },
     { id: 'settings', label: 'Settings', icon: 'settings', cx: 371 },
   ];
   mk('nav', {
@@ -259,8 +259,8 @@ export function buildDashboard(actions) {
           ctx.fillStyle = act ? T.active : T.hover;
           ctx.fill();
         }
-        icon(ctx, n.icon, n.cx - 17, 15, 34, T.text, 1.7);
-        text(ctx, n.label, n.cx, 72, { size: 14, weight: 500, color: T.text, align: 'center' });
+        icon(ctx, n.icon, n.cx - 17, 13, 34, T.text, 1.7); // icon + label centred top to bottom in the 85 px bar
+        text(ctx, n.label, n.cx, 70, { size: 14, weight: 500, color: T.text, align: 'center' });
       }
     },
   });

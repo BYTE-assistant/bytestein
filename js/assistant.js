@@ -79,6 +79,11 @@ export class Assistant {
       await this.voice.speak(`${app.title}, ${this.title}.`);
       return;
     }
+    if (app.always) { // explain the options first (WhatsApp: the Quest app is better than the web page)
+      this.ui.openWindow('launch', { app });
+      await this.voice.speak(`${app.say} ${this.title}.`.replace('. Mahdi', ', Mahdi'));
+      return;
+    }
     if (this.ui.openExternal(app.url)) {
       await this.voice.speak(`Opening ${app.title}, ${this.title}!`);
     } else { // Quest only opens new tabs after a tap, so offer one big button
