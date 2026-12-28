@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#141519" />
+  <title>BYTESTEIN</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="assets/icon-192.png" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <!-- 2D-only helpers (hidden inside the headset's immersive view) -->
+  <div id="hud" class="hud">
+    <button id="enterXR" class="pill" hidden>Enter Mixed Reality</button>
+    <input id="uploadInput" type="file" hidden multiple />
+  </div>
+
+  <div id="pairing" class="modal" hidden>
+    <form id="pairForm" class="card">
+      <h1>BYTESTEIN</h1>
+      <p>Enter the pairing key from your server's <code>.env</code> (<code>BYTESTEIN_ACCESS_KEY</code>).</p>
+      <input id="pairKey" type="password" placeholder="Pairing key" autocomplete="current-password" />
+      <p id="pairError" class="err"></p>
+      <button class="pill" type="submit">Pair headset</button>
+    </form>
+  </div>
+
+  <div id="textPrompt" class="modal" hidden>
+    <form id="textPromptForm" class="card">
+      <h2 id="textPromptTitle">Enter value</h2>
+      <input id="textPromptInput" />
+      <div class="row"><button type="button" class="pill ghost" id="textPromptCancel">Cancel</button><button class="pill" type="submit">Save</button></div>
+    </form>
+  </div>
+
+  <div id="boot" class="boot">BYTESTEIN</div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

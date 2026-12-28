@@ -1,0 +1,13 @@
+.env
+data/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pem
+*.keystore
+*.apk
+*.aab
+bytestein.zip
+*.zip
+files/
+.secret_key

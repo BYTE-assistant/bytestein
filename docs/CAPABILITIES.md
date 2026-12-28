@@ -1,0 +1,107 @@
+# What is real, and what the platform blocks
+
+The specification requires every feature to be either implemented and tested, or documented with the exact external
+dependency that prevents it. This page is that record.
+
+Status key: **Done** means implemented and tested in this environment. **Done (needs headset)** means implemented
+against the platform API but not yet run on a Quest. **Limited** means partly blocked by the platform, with the
+reason. **Blocked** means not possible for any app of this kind; the interface says so instead of faking it.
+
+## Architecture decision: WebXR instead of Unity
+
+The spec prefers Unity + Meta XR SDK. Unity could not be used to build this: no Unity editor, license or Android
+build toolchain was available, and no headset was attached. BYTESTEIN was therefore built as a **WebXR mixed-reality
+app** (Three.js) that runs in Quest Browser and installs as a standalone Quest APK through Meta's official PWA
+packaging. Meta documents passthrough, hand tracking and plane/mesh detection for this route in its
+[WebXR mixed-reality docs](https://developers.meta.com/horizon/documentation/web/webxr-mixed-reality/).
+
+The backend (AI, voice, email, calendar, Office, Canva) is identical either way. A later Unity client could reuse
+the server unchanged through the same HTTP API.
+
+## Interface
+
+| Feature | Status | Notes |
+|---|---|---|
+| Layout matching the reference | Done | Each panel is placed from the reference image's pixel coordinates, then projected onto a curved surface around you. |
+| Light and dark mode, schedule, saved preference | Done | Settings → Appearance. |
+| 3D particle sphere | Done | 11,000 GPU particles. Reacts to listening, thinking, speaking, sleep, pointer, gaze (head tracking) and hands. |
+| Rotating globe with position marker | Done | Uses the real location when permitted. |
+| Floating headset model | Done | Procedural 3D model (no Meta assets used). |
+| Glass blur over the real world | **Blocked** | Passthrough is composited by the headset and is invisible to apps, so nothing can blur it. Panels use frosted, semi-opaque glass with reflections instead. |
+
+## Headset data
+
+| Data | Status | Source and limits |
+|---|---|---|
+| Time and date | Done | Device clock. |
+| Microphone status and live waveform | Done | Web Audio analyser on the real mic stream. |
+| Passthrough status | Done (needs headset) | WebXR `immersive-ar` session support and state. |
+| Head and hand tracking | Done (needs headset) | WebXR viewer pose and `hand-tracking`. Pinch selects. |
+| Battery percentage and charging | Done (needs headset) | Battery Status API. If Quest Browser doesn't expose it, the panel shows "unavailable"; no number is invented. The panel always says "Charging" or "Not charging". |
+| Location | Done (live; tested in a desktop browser) | Live: the browser reports every new position as you move, with a fresh check every 30 s. The place name is looked up again after 250 m (at most every 15 s) via OpenStreetMap Nominatim, which was tested working. The Quest has no GPS and locates by Wi-Fi, so it needs Location Services on and Wi-Fi in range; accuracy varies. |
+| Boundary | Handled, not removable | A web app can't turn off the Quest boundary. When Quest pauses the view at the boundary, BYTESTEIN keeps listening and talking, and the dashboard reappears in front of you on return. In the headset the dashboard follows you as you walk (Settings → Display). The boundary itself can only be turned off in the headset's developer settings. |
+| Device model | Done | Identified from the browser's user agent (Quest 3 / 3S). |
+| **Screen time for other apps** | **Blocked** | Quest system usage statistics aren't available to any third-party app, web or native. The panel shows genuine time spent in each BYTESTEIN section and says so. |
+| Room understanding | Done (needs headset) | WebXR plane and mesh detection give semantic labels (table, wall, couch, ...) when you have set up your space. |
+
+## Brain
+
+| Brain | Status |
+|---|---|
+| Claude (`BYTESTEIN_BRAIN=claude`) | Done: tested with a simulated Claude API. Needs an Anthropic key. |
+| Groq (`BYTESTEIN_BRAIN=groq`) | Done and **tested live**: conversation, PowerPoint creation, web research with sources, delete confirmation. No image understanding; free-plan rate limits apply (see SETUP 2b). |
+
+## Camera AI ("What is in front of me?")
+
+* **Passthrough is not camera access.** Passthrough is rendered by the system, and apps can't read those pixels.
+* Recent Quest Browser versions on **Quest 3 and 3S** can offer the headset's passthrough cameras to web pages
+  through the standard camera API, after you grant the "headset cameras" permission. Meta treats this as
+  experimental, and availability depends on the headset software version. See the
+  [Babylon.js forum discussion of WebXR camera passthrough support](https://forum.babylonjs.com/t/webxr-camera-passthrough-support/58274).
+* BYTESTEIN captures **one still frame only when you ask** (for example "Byte, what is in front of me?"). It sends
+  the frame to the AI for that one answer and then releases the camera. With the Groq brain the photo goes to Groq's
+  vision model (`GROQ_VISION_MODEL`, default `qwen/qwen3.8-27b`; tested live: it described a room and read on-screen text
+  word for word in under a second). Only the spoken answer stays in the conversation; the photo is not stored. Camera AI
+  can be switched off under Settings → Privacy.
+* If the camera isn't offered, BYTESTEIN answers from the room's plane and mesh labels where available, and says
+  that it cannot see.
+
+## Voice
+
+| Feature | Status |
+|---|---|
+| Speech recognition | Done (Groq Whisper, tested live). Alternatives: OpenAI or Fish Audio. |
+| Left panel: AI usage, weather, prayer times | Done | Replaces Screen Time (the Quest doesn't share other apps' usage with apps). **AI usage** shows what Groq itself reports in its response headers: requests left today (the free plan allows 100 a day for `openai/gpt-oss-120b`), tokens left this minute, and when the daily count refills. **Weather** from Open-Meteo for the live location. **Shia prayer times** (Ja'fari method, Leva Institute, Qom: Fajr 16°, Maghrib 4°, midnight halfway from sunset to Fajr) are calculated on the headset from the live location; checked against the `astral` astronomy library for Beirut, Najaf and London, within 1 minute. |
+| Browser preview | Done | The dashboard also runs from a plain web host such as GitHub Pages, with no server: clock, sphere, prayer times, live location, weather and battery work; AI, voice and mail say they need your BYTESTEIN server. |
+| Reply speed | Groq answers in about 0.6–1.3 s (`GROQ_REASONING_EFFORT=low`). Fish Audio speech is streamed: the voice starts about 0.5 s after the reply, instead of after the whole sentence (about 2 s) as before. Each voice stream uses a one-time link that expires after 60 s. |
+| BYTESTEIN's voice | Done (Fish Audio, request verified by test; needs your key). Alternatives: OpenAI, or the headset's built-in voice. |
+| Wake and sleep phrases | Done, **while BYTESTEIN is open**. It starts asleep; only "Good morning, Bytestein" wakes it, and "Goodnight, Bytestein" puts it back to sleep. While awake no wake word is needed. Web apps can't listen once closed, so there is no system-wide wake word. |
+| Interruption, listening and speaking indicators | Done |
+| Conversation history | Done. Settings → Privacy shows and clears it. |
+
+## Assistant features
+
+| Feature | Status | Requirement |
+|---|---|---|
+| Conversation in the "Mahdi Sir" persona | Done | Anthropic key |
+| Good Morning briefing | Done | Uses only connected sources and names the missing ones. |
+| Goodnight / sleep mode | Done | Dims the UI, stops background polling and camera use, keeps reminders. It never claims to power off the headset. |
+| Gmail and Outlook: read, summarize, search, find unanswered mail, deadlines, attachments, drafts | Done | Google or Microsoft OAuth app |
+| Sending mail | Done, **always asks first** | Same |
+| Google and Microsoft calendars, tasks, reminders | Done; deletes ask first | Same |
+| Word, PowerPoint, Excel and PDF files | Done (tested: files re-opened and rendered) | Anthropic key |
+| Canva designs | Done | Canva developer app. A design is reported only once Canva confirms it. |
+| Web research with sources | Done | Claude web search and fetch. Sources are listed as links. |
+| Memory with delete controls | Done | Settings → Privacy |
+| Files | Done | Server workspace, plus upload to Drive or OneDrive. |
+| Browser | Done | Reader view inside BYTESTEIN, plus "open full page" in Quest Browser. |
+| **Opening apps by voice** | Done | Say "open" and the name: "open YouTube", "launch Netflix", "go to my email". 35 web apps (YouTube, Netflix, Spotify, WhatsApp, Discord, Gmail, Office, Canva, Xbox Cloud Gaming…) open in a Quest Browser tab; BYTESTEIN's own sections (Files, Settings…) open in the dashboard. It answers instantly without asking the AI. Quest only opens a new tab after a tap, so if it blocks the tab BYTESTEIN shows one big button to pinch. |
+| **Launching installed Quest apps and games** | **Blocked** | No API exists for a web page to start them (Meta forum reports agree). BYTESTEIN says so and tells you to open them from your Quest library. |
+| **Phone messages (SMS, WhatsApp)** | **Blocked** | No authorized API. The Messages panel shows unread mail from connected Gmail and Outlook accounts. |
+
+## Not yet done
+
+* **Testing on real Quest 3 / 3S hardware.** None was available in the build environment. Everything marked
+  "needs headset" was implemented against the platform APIs and checked in desktop Chromium.
+* **Live runs against Google, Microsoft, Canva and Fish Audio.** These need your accounts and keys. The request
+  formats are covered by tests with mocked services.
