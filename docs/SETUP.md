@@ -12,7 +12,7 @@ This runs the brain, hearing, voice, "what's in front of me?", PowerPoint, Word 
 and files on the headset. Gmail, Outlook, calendars, Canva, PDF reading and Excel charts need the server below,
 because their sign-ins need a private server.
 
-**Controllers:** point and pull the trigger, or touch a panel with the controller tip or your fingertip. Hold
+**Controllers:** point and pull the trigger, or touch a panel with the controller tip. With bare hands (controllers down) the dashboard comes within reach (about 55 cm): press with your fingertip, or point and pinch. Hold
 the grip on a panel for half a second to move it (thumbstick: nearer or farther). Squeeze the grip on empty space to bring the
 dashboard in front of you. **Settings → Display → Reset layout** puts every panel back. The dashboard follows your head smoothly (left, right, up and down) and fits in one view; **Settings → Display → Stays put** turns that off.
 

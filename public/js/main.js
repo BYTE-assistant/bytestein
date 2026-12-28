@@ -288,14 +288,18 @@ function routeTyped(v) {
 
 // ------------------------------------------------------------------ layout & theme
 const XR_FIT = 0.72;
+const BLACK = new THREE.Color(0x000000);
 function layout() {
   // In the headset the whole dashboard is drawn a bit smaller (about 65° x 35°) so all of it fits in one view.
-  const xr = state.xr.active, R = prefs.uiDistance, s = prefs.uiScale * (xr ? XR_FIT : 1);
+  // With bare hands (no controllers) the dashboard comes within reach so your fingertip can press it (~55 cm);
+  // it looks the same size, because everything keeps its angle in your view.
+  const xr = state.xr.active, near = xr && state.xr.hands > 0 && !state.xr.controllers;
+  const R = near ? 0.55 : prefs.uiDistance, s = prefs.uiScale * (xr ? XR_FIT : 1);
   // In the headset: one curved, upright surface at a single distance (placementXR), so the layout stays neat as you
   // move your head. In the flat view panels keep the reference's gentle perspective.
   const tilt = xr ? 1 : 0.12;
   Object.values(panels).forEach((p) => p.layout(R, s, tilt));
-  windows.panel.layout(xr ? R - 0.2 : Math.max(1.0, R - 0.3), s, tilt);
+  windows.panel.layout(xr ? (near ? R - 0.05 : R - 0.2) : Math.max(1.0, R - 0.3), s, tilt);
   const place = xr ? placementXR : placement;
   const sp = LAYOUT.sphere, a = place(sp.cx, sp.cy, xr ? R : R * 1.2, s);
   sphere.group.position.copy(a.position);
@@ -306,7 +310,7 @@ function layout() {
   headset.userData.base = b.position.clone();
   headset.scale.setScalar(hs.w * b.pxToM * 0.7);
   // panels you moved with a controller stay where you put them (headset only)
-  if (xr) for (const [id, m] of Object.entries(prefs.moved || {})) {
+  if (xr && !near) for (const [id, m] of Object.entries(prefs.moved || {})) {
     const p = id === 'window' ? windows.panel : panels[id];
     if (p && Array.isArray(m)) { p.mesh.position.set(m[0], m[1], m[2]); p.mesh.rotation.set(0, m[3], 0); }
   }
@@ -340,7 +344,7 @@ function applyTheme() {
   const changed = t !== state.effectiveTheme;
   set({ effectiveTheme: t });
   document.body.classList.toggle('light', t === 'light');
-  if (!state.xr.active) scene.background = t === 'light' ? bgLight : bgDark;
+  if (!state.xr.active) scene.background = BLACK; // plain black outside mixed reality
   sphere.setTheme(THEMES[t].objects || t);
   globe.setTheme(THEMES[t].objects || t);
   Object.values(panels).forEach((p) => (p.dirty = true));
@@ -495,6 +499,14 @@ function applyHover(hit) {
   sphere.targets.hover = hit?.sphere ? 1 : 0;
 }
 
+/** One press per hand or controller, whichever way it came (trigger, pinch event, our own pinch check, fingertip). */
+function press(c, hit) {
+  const now = performance.now();
+  if (now - (c.userData.lastPress || 0) < 350) return;
+  c.userData.lastPress = now;
+  activate(hit);
+}
+
 function activate(hit) {
   ensureAudio();
   if (!hit) return;
@@ -556,7 +568,7 @@ async function setupXR() {
     dot.visible = false;
     scene.add(dot);
     c.userData = { line, dot, hit: null };
-    c.addEventListener('selectstart', () => { if (!c.userData.grab) activate(c.userData.hit); });
+    c.addEventListener('selectstart', () => { if (!c.userData.grab) press(c, c.userData.hit); });
     // Grip: squeeze while pointing at a panel to pick it up and move it; squeeze anywhere else to bring the dashboard in front of you.
     c.addEventListener('squeezestart', () => { c.userData.squeeze = { t: performance.now(), panel: c.userData.hit?.panel || null }; });
     c.addEventListener('squeezeend', () => {
@@ -698,7 +710,7 @@ function poke(c, tipWorld) {
   if (touchingNow && !was && hit) { // pressed: fires once until the tip pulls back
     c.userData.touching = best.panel;
     pulse(c, 0.6, 25);
-    activate(hit);
+    press(c, hit);
   } else if (!touchingNow && best.z > 0.025) c.userData.touching = null;
   return hit;
 }
@@ -789,11 +801,22 @@ function frame(t, xrFrame) {
       if (hit) c.userData.dot.position.copy(hit.point);
       if (hit) applyHover(hit);
       const tip = c.userData.hand?.joints?.['index-finger-tip'];
+      const thumb = c.userData.hand?.joints?.['thumb-tip'];
+      if (src.hand && tip && thumb && tip.visible !== false) {
+        const d = tip.position.distanceTo(thumb.position);
+        if (!c.userData.pinched && d > 0 && d < 0.015) { c.userData.pinched = true; if (!touched) press(c, hit); }
+        else if (c.userData.pinched && d > 0.03) c.userData.pinched = false;
+        c.userData.dot.scale.setScalar(c.userData.pinched ? 0.6 : 1); // the dot shrinks while you pinch
+      }
       if (src.hand && tip) hands.push({ pos: new THREE.Vector3().setFromMatrixPosition(tip.matrixWorld), strength: 1 });
       const gp = src.gamepad;
       if (gp && !g && windows.view && Math.abs(gp.axes[3] || 0) > 0.2) windows.scrollBy((gp.axes[3] || 0) * 14);
     }
-    if (nh !== state.xr.hands || nc !== state.xr.controllers) set({ xr: { ...state.xr, hands: nh, controllers: nc } });
+    if (nh !== state.xr.hands || nc !== state.xr.controllers) {
+      const wasNear = state.xr.hands > 0 && !state.xr.controllers;
+      set({ xr: { ...state.xr, hands: nh, controllers: nc } });
+      if (wasNear !== (nh > 0 && !nc)) layout(); // hands ↔ controllers: move the dashboard within reach or back
+    }
     if (xrFrame) readScene(xrFrame);
   }
 
