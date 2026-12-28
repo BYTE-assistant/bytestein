@@ -8,7 +8,7 @@ const defaults = {
   voiceOnly: true, // answers are spoken only; no reply text on screen
   micMuted: false,
   locationEnabled: true,
-  followMe: false, // in the headset the dashboard stays where you put it; squeeze a grip on empty space to bring it back
+  followMe: true, // in the headset the dashboard glides back in front of you when you turn or walk
   moved: {}, // panels you moved with a controller: id -> [x, y, z, yaw] in dashboard space
   cameraAI: true,
   uiDistance: 1.8, // metres, in the headset
@@ -18,7 +18,7 @@ const defaults = {
 function loadPrefs() {
   let p;
   try { p = { ...defaults, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { p = { ...defaults }; }
-  if (!p.layoutV) { p.followMe = false; p.layoutV = 2; } // the dashboard no longer follows by default (it made the layout drift)
+  if ((p.layoutV || 0) < 3) { p.followMe = true; p.layoutV = 3; } // follows you again, now keeping its neat layout
   return p;
 }
 

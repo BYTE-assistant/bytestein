@@ -14,7 +14,7 @@ because their sign-ins need a private server.
 
 **Controllers:** point and pull the trigger, or touch a panel with the controller tip or your fingertip. Squeeze
 the grip on a panel to move it (thumbstick: nearer or farther). Squeeze the grip on empty space to bring the
-dashboard in front of you. **Settings → Display → Reset layout** puts every panel back.
+dashboard in front of you. **Settings → Display → Reset layout** puts every panel back. The dashboard follows you when you turn or walk; **Settings → Display → Stays put** turns that off.
 
 ---
 

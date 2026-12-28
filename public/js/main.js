@@ -233,7 +233,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, controllers, layout, applyTheme, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, controllers, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   initBattery();
   initLocation();
@@ -707,8 +707,8 @@ const _eye = new THREE.Vector3();
 const _size = new THREE.Vector2();
 const _head = new THREE.Vector3(), _fwd = new THREE.Vector3();
 let following = false;
-/** Lazy follow: once you walk ~0.8 m away or turn ~55° away, the dashboard glides back in front of you.
- *  It never moves while you're pointing at it, so it doesn't slide away mid-tap. */
+/** Follow: once you turn your head ~30° or step ~0.3 m away (or sit / stand), the whole dashboard glides back in front
+ *  of you, keeping its layout. It never moves while you're pointing at, touching or holding a panel. */
 function followHead(dt, pointing) {
   const cam = renderer.xr.getCamera();
   _head.setFromMatrixPosition(cam.matrixWorld);
@@ -718,12 +718,13 @@ function followHead(dt, pointing) {
   let dYaw = yaw - dash.rotation.y;
   dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
   const dist = Math.hypot(_head.x - dash.position.x, _head.z - dash.position.z);
-  if (!following && !pointing && (dist > 0.8 || Math.abs(dYaw) > 0.96)) following = true;
+  const dy = Math.abs(_head.y - dash.position.y);
+  if (!following && !pointing && (dist > 0.3 || dy > 0.25 || Math.abs(dYaw) > 0.52)) following = true;
   if (!following) return;
-  const k = 1 - Math.exp(-dt * 3.2);
+  const k = 1 - Math.exp(-dt * 4.5);
   dash.position.lerp(_head, k);
   dash.rotation.y += dYaw * k;
-  if (dist < 0.03 && Math.abs(dYaw) < 0.03) following = false;
+  if (dist < 0.02 && dy < 0.02 && Math.abs(dYaw) < 0.02) following = false;
 }
 let lastMicKey = '', lastTheme = null;
 function frame(t, xrFrame) {
@@ -776,7 +777,7 @@ function frame(t, xrFrame) {
     if (xrFrame) readScene(xrFrame);
   }
 
-  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.hit));
+  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.hit || c.userData.grab || c.userData.touching));
 
   // headset float
   if (headset.userData.base) {
