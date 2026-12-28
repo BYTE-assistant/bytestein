@@ -44,6 +44,15 @@ export function placement(cx, cy, R, uiScale = 1) {
   return { position: dir.multiplyScalar(R), pxToM };
 }
 
+/** In the headset: the same composition on one gently curved, upright surface R metres away, like a wide glass screen.
+ *  Every element is at the same distance, upright and facing you, so nothing slides against anything else when you
+ *  move your head, and rows and columns stay lined up exactly as in the design. */
+export function placementXR(cx, cy, R, uiScale = 1) {
+  const F = FOCAL / uiScale, k = R / F; // metres per design px (same size at the centre as the flat view)
+  const theta = (cx - CENTER_X) / F; // horizontal position becomes an angle around you
+  return { position: new THREE.Vector3(R * Math.sin(theta), (CENTER_Y - cy) * k, -R * Math.cos(theta)), pxToM: k, yaw: -theta };
+}
+
 export function roundRectPath(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, Math.min(r, h / 2, w / 2));
@@ -202,11 +211,13 @@ export class Panel {
     this.tilt = tilt;
     this.R = R;
     const cx = this.x + this.w / 2, cy = this.y + this.h / 2;
-    const { position, pxToM } = placement(cx, cy, R, uiScale);
+    const xr = tilt >= 1; // in the headset: the curved, upright surface
+    const { position, pxToM, yaw } = xr ? placementXR(cx, cy, R, uiScale) : placement(cx, cy, R, uiScale);
     this.uiScale = uiScale;
     this.pxToM = pxToM;
     this.mesh.position.copy(position);
     this.mesh.scale.set((this.w + this.pad * 2) * this.pxToM, (this.h + this.pad * 2) * this.pxToM, 1);
+    if (xr) { this.mesh.rotation.set(0, yaw, 0); return; }
     this.mesh.lookAt(0, 0, 0);
     if (tilt < 1) this.mesh.quaternion.slerp(new THREE.Quaternion(), 1 - tilt);
   }

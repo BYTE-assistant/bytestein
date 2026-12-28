@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { state, set, prefs, savePrefs } from './state.js';
 import { get, post, del, openFile } from './api.js';
 import { deviceInfo, initLocation, initCamera } from './device.js';
+import { keys as localKeys, saveKeys } from './local.js';
 
 const WIN = { x: 380, y: 148, w: 500, h: 382, r: 28 };
 const BODY_Y = 62;
@@ -290,8 +291,8 @@ export class Windows {
 
   // ------------------------------------------------------------ Settings
   v_settings(ctx, T, p) {
-    const tabs = [['appearance', 'Look'], ['voice', 'Voice'], ['integrations', 'Accounts'], ['privacy', 'Privacy'], ['display', 'Display'], ['device', 'Device']];
-    const tab = this.params.tab || 'appearance';
+    const tabs = [...(state.local ? [['keys', 'Keys']] : []), ['appearance', 'Look'], ['voice', 'Voice'], ['integrations', 'Accounts'], ['privacy', 'Privacy'], ['display', 'Display'], ['device', 'Device']];
+    const tab = this.params.tab || (state.local && !localKeys().groq ? 'keys' : 'appearance');
     const tw = (p.w - 48) / tabs.length;
     tabs.forEach(([id, label], i) => pillButton(ctx, T, p, 'tab' + id, 24 + i * tw, 4, tw - 6, 30, label, () => { this.params = { tab: id }; this.load('settings', this.params); this.scroll = 0; this.refresh(); }, { active: tab === id, size: 12 }));
     let y = 48;
@@ -303,7 +304,17 @@ export class Windows {
     };
     const kv = (k, v, col) => { text(ctx, k, 26, y + 16, { size: 13, color: T.textDim }); text(ctx, String(v), p.w - 26, y + 16, { size: 13, weight: 600, color: col || T.text, align: 'right', maxWidth: 260 }); y += 26; };
 
-    if (tab === 'appearance') {
+    if (tab === 'keys') {
+      const k = localKeys(), mask = (v) => (v ? v.slice(0, 7) + '…' + v.slice(-4) : 'not set');
+      kv('Groq key (brain, hearing, eyes)', mask(k.groq), k.groq ? T.ok : T.warn);
+      kv('Fish Audio key (voice)', mask(k.fish), k.fish ? T.ok : T.textDim);
+      kv('Fish Audio voice code', k.voice || 'not set', k.voice ? T.ok : T.textDim);
+      y += 6;
+      pillButton(ctx, T, p, 'kedit', 24, y, 150, 32, 'Edit keys', () => this.h.askKeys(), { size: 12 });
+      pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ groq: '', fish: '', voice: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
+      y += 46;
+      y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Groq and Fish Audio. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
+    } else if (tab === 'appearance') {
       opt('theme', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']], prefs.theme, (v) => { savePrefs({ theme: v }); this.h.applyTheme(); });
       const a = prefs.autoTheme;
       const shift = (k, d) => { const [hh, mm] = a[k].split(':').map(Number); const h2 = (hh + d + 24) % 24; savePrefs({ autoTheme: { ...a, [k]: `${String(h2).padStart(2, '0')}:${String(mm).padStart(2, '0')}` } }); this.h.applyTheme(); };
@@ -358,7 +369,9 @@ export class Windows {
       y += 44;
       opt('fol', 'Dashboard in the headset', [[true, 'Follows me'], [false, 'Stays put']], prefs.followMe, (v) => savePrefs({ followMe: v }));
       pillButton(ctx, T, p, 'rc', 24, y, 200, 32, 'Recenter in front of me', () => this.h.recenter(), { size: 12 });
+      pillButton(ctx, T, p, 'rl', 234, y, 170, 32, 'Reset layout', () => this.h.resetLayout(), { size: 12 });
       y += 46;
+      y = this.para(ctx, T, p, 'Controllers: point and pull the trigger, or touch a panel with the controller tip or your fingertip. Squeeze the grip on a panel to pick it up and move it (thumbstick: closer or farther). Squeeze the grip on empty space to bring the dashboard in front of you.', y, { size: 12 });
     } else if (tab === 'device') {
       const info = deviceInfo(), xr = state.xr, B = state.battery;
       kv('Headset', info.model);

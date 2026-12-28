@@ -1,6 +1,6 @@
 // BYTESTEIN client runtime: scene, WebXR mixed reality, input, render loop.
 import * as THREE from 'three';
-import { THEMES, VFOV, placement } from './glass.js';
+import { THEMES, VFOV, placement, placementXR } from './glass.js';
 import { loadIcons } from './icons.js';
 import { buildDashboard, LAYOUT } from './panels.js';
 import { ParticleSphere } from './sphere.js';
@@ -11,7 +11,8 @@ import { Windows } from './windows.js';
 import { Voice } from './voice.js';
 import { Assistant } from './assistant.js';
 import { state, set, prefs, savePrefs, on } from './state.js';
-import { get, post, getKey, setKey, ApiError } from './api.js';
+import { get, post, getKey, setKey, ApiError, setLocalMode } from './api.js';
+import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash } from './local.js';
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
 import { initToday } from './today.js';
 
@@ -32,10 +33,13 @@ async function ensurePaired() {
       return;
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 401) {
-        console.warn('Server unreachable', e);
-        // No BYTESTEIN server (e.g. the GitHub Pages preview): show the live dashboard without AI, voice or mail.
-        set({ caps: null, preview: true, sleep: false, assistant: 'idle', status: 'PREVIEW · AI, VOICE AND MAIL RUN ON YOUR BYTESTEIN SERVER' });
-        return; // keep running; panels show their own unavailable states
+        // No BYTESTEIN server (e.g. opened from GitHub Pages): the headset does the server's work itself.
+        setLocalMode(true);
+        takeSetupFromHash();
+        set({ local: true });
+        if (!localReady()) { $('boot').classList.add('gone'); await askKeys(); }
+        set({ caps: await get('/api/capabilities') });
+        return;
       }
       $('boot').classList.add('gone');
       $('pairing').hidden = false;
@@ -47,6 +51,26 @@ async function ensurePaired() {
     }
   }
 }
+/** Headset-only mode: the keys form (2D view, where the Quest keyboard works). Resolves when saved or skipped. */
+function askKeys() {
+  const k = localKeys();
+  $('kGroq').value = k.groq; $('kFish').value = k.fish; $('kVoice').value = k.voice;
+  $('keysError').textContent = '';
+  $('keysSetup').hidden = false;
+  return new Promise((resolve) => {
+    const done = () => { $('keysSetup').hidden = true; resolve(); };
+    $('keysLater').onclick = done;
+    $('keysForm').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const groq = $('kGroq').value.trim(), fish = $('kFish').value.trim(), voice = $('kVoice').value.trim().replace(/^.*fish\.audio\/(?:[a-z-]+\/)?m\//, '').replace(/[/?#].*$/, '');
+      if (groq && !groq.startsWith('gsk_')) { $('keysError').textContent = 'A Groq key starts with gsk_.'; return; }
+      saveKeys({ groq, fish, voice });
+      if (state.caps) set({ caps: await get('/api/capabilities') });
+      done();
+    };
+  });
+}
+
 window.addEventListener('bytestein:unauthorized', () => { if ($('pairing').hidden) ensurePaired(); });
 
 // ------------------------------------------------------------------ scene
@@ -185,12 +209,14 @@ function start() {
     applyTheme,
     recenter: () => recenter(),
     relayout: () => layout(),
+    resetLayout: () => resetLayout(),
     promptText,
     dictate,
     upload,
     openExternal,
     connect,
     confirmLocal,
+    askKeys: () => (state.xr.active ? assistant.caption('To type your keys, exit mixed reality: press the Meta button, then open Settings → Keys on the page.') : askKeys().then(() => windows.refresh())),
   });
   dash.add(windows.panel.mesh);
   assistant = new Assistant({ voice, ui: {
@@ -206,13 +232,15 @@ function start() {
   layout();
   applyTheme();
   setupInput();
+  // test hook for automated checks (only with ?debug in the address)
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, controllers, layout, applyTheme, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   initBattery();
   initLocation();
   initToday();
   initCamera();
   assistant.startBackground();
-  if (!state.preview) voice.start().then((ok) => { if (ok) set({ assistant: state.sleep ? 'sleep' : 'listening' }); });
+  voice.start().then((ok) => { if (ok) set({ assistant: state.sleep ? 'sleep' : 'listening' }); });
 
   // redraw triggers
   const dirty = (...ids) => ids.forEach((id) => panels[id] && (panels[id].dirty = true));
@@ -255,26 +283,37 @@ function routeTyped(v) {
 
 // ------------------------------------------------------------------ layout & theme
 function layout() {
-  const R = prefs.uiDistance, s = prefs.uiScale;
-  // In the headset every panel turns to face you; in the flat preview they keep the reference's gentle perspective.
-  const tilt = state.xr.active ? 1 : 0.12;
+  const R = prefs.uiDistance, s = prefs.uiScale, xr = state.xr.active;
+  // In the headset: one curved, upright surface at a single distance (placementXR), so the layout stays neat as you
+  // move your head. In the flat view panels keep the reference's gentle perspective.
+  const tilt = xr ? 1 : 0.12;
   Object.values(panels).forEach((p) => p.layout(R, s, tilt));
-  windows.panel.layout(Math.max(1.0, R - 0.3), s, tilt);
-  const sp = LAYOUT.sphere, sR = R * 1.2;
-  const a = placement(sp.cx, sp.cy, sR, s);
+  windows.panel.layout(xr ? R - 0.2 : Math.max(1.0, R - 0.3), s, tilt);
+  const place = xr ? placementXR : placement;
+  const sp = LAYOUT.sphere, a = place(sp.cx, sp.cy, xr ? R : R * 1.2, s);
   sphere.group.position.copy(a.position);
   sphere.group.scale.setScalar(sp.r * a.pxToM * 0.94);
   sphere.group.lookAt(0, 0, 0);
-  const hs = LAYOUT.headset, b = placement(hs.cx, hs.cy, R * 0.97, s);
+  const hs = LAYOUT.headset, b = place(hs.cx, hs.cy, xr ? R : R * 0.97, s);
   headset.position.copy(b.position);
   headset.userData.base = b.position.clone();
   headset.scale.setScalar(hs.w * b.pxToM * 0.7);
-  // globe sits in the location panel, clipped to its rectangle
+  // panels you moved with a controller stay where you put them (headset only)
+  if (xr) for (const [id, m] of Object.entries(prefs.moved || {})) {
+    const p = id === 'window' ? windows.panel : panels[id];
+    if (p && Array.isArray(m)) { p.mesh.position.set(m[0], m[1], m[2]); p.mesh.rotation.set(0, m[3], 0); }
+  }
+  placeGlobe();
+}
+
+/** The globe sits in the location panel, clipped to its rectangle (also while that panel is being moved). */
+function placeGlobe() {
   dash.updateMatrixWorld(true);
   const lp = panels.location, gl = LAYOUT.globe;
   const local = new THREE.Vector3((gl.cx - lp.x + lp.pad) / (lp.w + lp.pad * 2) - 0.5, 0.5 - (gl.cy - lp.y + lp.pad) / (lp.h + lp.pad * 2), -0.04).applyMatrix4(lp.mesh.matrixWorld);
   globe.group.position.copy(dash.worldToLocal(local));
-  globe.group.quaternion.copy(lp.mesh.quaternion);
+  // world orientation of the panel (it may be in your hand), expressed in dashboard space
+  globe.group.quaternion.copy(dash.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(lp.mesh.getWorldQuaternion(new THREE.Quaternion())));
   globe.group.scale.setScalar(gl.r * lp.pxToM);
   dash.updateMatrixWorld(true);
 }
@@ -332,7 +371,7 @@ function runAction(a) {
   }
 }
 
-function ensureAudio() { if (state.preview) return; keepAwake(); voice.start().then((ok) => ok && state.assistant === 'idle' && set({ assistant: state.sleep ? 'sleep' : 'listening' })); }
+function ensureAudio() { keepAwake(); voice.start().then((ok) => ok && state.assistant === 'idle' && set({ assistant: state.sleep ? 'sleep' : 'listening' })); }
 
 function toggleMic() {
   if (!state.mic.active) { ensureAudio(); return; }
@@ -510,7 +549,10 @@ async function setupXR() {
     dot.visible = false;
     scene.add(dot);
     c.userData = { line, dot, hit: null };
-    c.addEventListener('selectstart', () => activate(c.userData.hit));
+    c.addEventListener('selectstart', () => { if (!c.userData.grab) activate(c.userData.hit); });
+    // Grip: squeeze while pointing at a panel to pick it up and move it; squeeze anywhere else to bring the dashboard in front of you.
+    c.addEventListener('squeezestart', () => grabStart(c));
+    c.addEventListener('squeezeend', () => grabEnd(c));
     c.addEventListener('connected', (e) => { c.userData.source = e.data; });
     c.addEventListener('disconnected', () => { c.userData.source = null; });
     scene.add(c);
@@ -586,6 +628,70 @@ function onSessionEnd() {
   layout();
 }
 
+// ------------------------------------------------------------------ moving panels with the controllers
+const MOVABLE = () => [...Object.entries(panels), ['window', windows.panel]];
+function grabStart(c) {
+  const hit = c.userData.hit;
+  if (!state.xr.active) return;
+  if (!hit?.panel) { recenter(); pulse(c, 0.5, 40); assistant.status('DASHBOARD MOVED IN FRONT OF YOU', 1800); return; }
+  const entry = MOVABLE().find(([, p]) => p === hit.panel);
+  if (!entry) return;
+  c.attach(hit.panel.mesh); // keeps its place in the world; now it moves with the controller
+  c.userData.grab = { id: entry[0], panel: hit.panel };
+  pulse(c, 0.35, 30);
+}
+function grabEnd(c) {
+  const g = c.userData.grab;
+  if (!g) return;
+  c.userData.grab = null;
+  dash.attach(g.panel.mesh);
+  faceViewer(g.panel.mesh);
+  const m = g.panel.mesh;
+  savePrefs({ moved: { ...prefs.moved, [g.id]: [+m.position.x.toFixed(3), +m.position.y.toFixed(3), +m.position.z.toFixed(3), +m.rotation.y.toFixed(3)] } });
+  if (g.panel === panels.location) placeGlobe();
+  pulse(c, 0.25, 20);
+}
+/** Keep a moved panel upright and turned towards you (no tilt or roll), so it stays readable and tidy. */
+const _v = new THREE.Vector3(), _w = new THREE.Vector3();
+function faceViewer(mesh) {
+  const head = renderer.xr.getCamera().getWorldPosition(_v);
+  dash.worldToLocal(head);
+  const pos = mesh.parent === dash ? mesh.position : dash.worldToLocal(mesh.getWorldPosition(_w));
+  const yaw = Math.atan2(head.x - pos.x, head.z - pos.z);
+  if (mesh.parent === dash) mesh.rotation.set(0, yaw, 0);
+  else { const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)); dash.getWorldQuaternion(_q).multiply(q); mesh.parent.getWorldQuaternion(_q2).invert(); mesh.quaternion.copy(_q2.multiply(_q)); }
+}
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+function pulse(c, strength, ms) {
+  try { c.userData.source?.gamepad?.hapticActuators?.[0]?.pulse(strength, ms); } catch { /* no haptics */ }
+}
+function resetLayout() { savePrefs({ moved: {} }); layout(); }
+
+/** Touch: the controller tip or your index fingertip touching a panel presses what's under it, like a touchscreen. */
+const _tip = new THREE.Vector3(), _local = new THREE.Vector3(), _fw = new THREE.Vector3();
+function poke(c, tipWorld) {
+  let best = null;
+  for (const [, p] of MOVABLE()) {
+    const m = p.mesh;
+    if (!m.visible || m.material.opacity <= 0.15 || c.userData.grab?.panel === p) continue;
+    _local.copy(tipWorld);
+    m.worldToLocal(_local); // panel space: x, y in -0.5..0.5 across the panel; z is in metres (the panel isn't scaled in depth)
+    if (Math.abs(_local.x) > 0.5 || Math.abs(_local.y) > 0.5 || _local.z > 0.06 || _local.z < -0.05) continue;
+    if (!best || Math.abs(_local.z) < Math.abs(best.z)) best = { panel: p, z: _local.z, uv: { x: _local.x + 0.5, y: _local.y + 0.5 } };
+  }
+  const was = c.userData.touching;
+  if (!best) { c.userData.touching = null; return null; }
+  const h = best.panel.hit(best.uv);
+  const hit = h ? { panel: best.panel, region: h.region, point: tipWorld.clone(), distance: 0 } : null;
+  const touchingNow = best.z < 0.012;
+  if (touchingNow && !was && hit) { // pressed: fires once until the tip pulls back
+    c.userData.touching = best.panel;
+    pulse(c, 0.6, 25);
+    activate(hit);
+  } else if (!touchingNow && best.z > 0.025) c.userData.touching = null;
+  return hit;
+}
+
 function recenter() {
   if (!state.xr.active) { yaw = 0; pitch = 0; return; }
   const cam = renderer.xr.getCamera();
@@ -642,7 +748,19 @@ function frame(t, xrFrame) {
       if (!src) { c.userData.line.visible = false; c.userData.dot.visible = false; continue; }
       src.hand ? nh++ : nc++;
       const ray = new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(c.matrixWorld), new THREE.Vector3(0, 0, -1).transformDirection(c.matrixWorld));
-      const hit = hitTest(ray);
+      // touch first (controller tip or index fingertip on a panel), then the pointing ray
+      const fingertip = src.hand && c.userData.hand?.joints?.['index-finger-tip'];
+      if (fingertip) _tip.setFromMatrixPosition(fingertip.matrixWorld);
+      else _tip.copy(ray.origin).addScaledVector(ray.direction, 0.03);
+      const touched = poke(c, _tip);
+      const hit = touched || hitTest(ray);
+      const g = c.userData.grab;
+      if (g) { // holding a panel: thumbstick pushes it away or pulls it closer; it stays upright and facing you
+        const ax = src.gamepad?.axes?.[3] || 0;
+        if (Math.abs(ax) > 0.2) g.panel.mesh.position.z += ax * dt * 0.8;
+        faceViewer(g.panel.mesh);
+        if (g.panel === panels.location) placeGlobe();
+      }
       c.userData.hit = hit;
       c.userData.line.visible = true;
       c.userData.line.scale.z = hit ? hit.distance : 3;
@@ -652,7 +770,7 @@ function frame(t, xrFrame) {
       const tip = c.userData.hand?.joints?.['index-finger-tip'];
       if (src.hand && tip) hands.push({ pos: new THREE.Vector3().setFromMatrixPosition(tip.matrixWorld), strength: 1 });
       const gp = src.gamepad;
-      if (gp && windows.view && Math.abs(gp.axes[3] || 0) > 0.2) windows.scrollBy((gp.axes[3] || 0) * 14);
+      if (gp && !g && windows.view && Math.abs(gp.axes[3] || 0) > 0.2) windows.scrollBy((gp.axes[3] || 0) * 14);
     }
     if (nh !== state.xr.hands || nc !== state.xr.controllers) set({ xr: { ...state.xr, hands: nh, controllers: nc } });
     if (xrFrame) readScene(xrFrame);
@@ -680,7 +798,7 @@ function frame(t, xrFrame) {
 
   // sound bars: GPU only; the mic panel's canvas redraws only when its label would change
   micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
-  const micKey = `${state.preview}|${state.mic.available}|${state.mic.active}|${state.mic.error}|${prefs.micMuted}|${state.sleep}`;
+  const micKey = `${state.mic.available}|${state.mic.active}|${state.mic.error}|${prefs.micMuted}|${state.sleep}`;
   if (micKey !== lastMicKey) { lastMicKey = micKey; panels.mic.dirty = true; }
   const T = THEMES[state.effectiveTheme];
   if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); }

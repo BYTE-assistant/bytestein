@@ -5,10 +5,10 @@ import { deviceContext, captureFrame } from './device.js';
 import { openCommand, findApp } from './apps.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
-const W = '(?:(?:byte|bite|bight|bye|by|buy)[\\s-]*(?:stein|steen|stine|styne|stain)|bytestein|bitestein|byte|bite|bight|bytes)';
+const W = '(?:(?:byte|bite|bight|bye|by|buy)[\\s-]*(?:stein|steen|stine|styne|stain|dine|tine|dein)|bytestein|bitestein|bytesdine|byte|bite|bight|bytes)';
 // For the wake and sleep phrases, be forgiving: recognisers write "by Testine", "Beit Stein", "Bitestine"…
 // so accept up to two words ending in -stein / -stine / -steen, or just "Byte".
-const GW = "(?:(?:[a-z']+[\\s-]+)?[a-z]*(?:stein|steen|stine|styne|stain|stien)|byte|bite|bight)";
+const GW = "(?:(?:[a-z']+[\\s-]+)?[a-z]*(?:stein|steen|stine|styne|stain|stien|sdine|stdine|dine|tine|dein)|byte|bite|bight)";
 const RE = {
   wakeStart: new RegExp(`^\\s*(?:hey|hi|ok|okay|yo)?[\\s,]*${W}\\b[\\s,.!:?-]*`, 'i'),
   wakeEnd: new RegExp(`[\\s,]+${W}[\\s.!?]*$`, 'i'),
@@ -95,7 +95,7 @@ export class Assistant {
 
   /** Push-to-talk / tap on the sphere. */
   tap() {
-    if (state.preview) { this.status('PREVIEW · TALKING TO BYTESTEIN NEEDS YOUR SERVER', 4000); return; }
+    if (state.caps && !state.caps.ai) { this.status('ADD YOUR GROQ KEY IN SETTINGS → KEYS', 5000); return; }
     if (state.sleep) { this.status('SLEEP MODE · SAY “GOOD MORNING, BYTESTEIN”', 4000); return; }
     if (state.assistant === 'speaking') { this.voice.stopSpeaking(); }
     this.openConversation(9000);

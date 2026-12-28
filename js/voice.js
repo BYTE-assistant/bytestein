@@ -178,7 +178,7 @@ export class Voice {
       if (r.browser) return { browser: true };
       const el = new Audio();
       el.preload = 'auto';
-      el.src = r.url.replace(/^\//, '');
+      el.src = String(await r.url).replace(/^\//, ''); // headset-only mode may hand back a URL that is still being made
       token.elements.push(el);
       return { el };
     };

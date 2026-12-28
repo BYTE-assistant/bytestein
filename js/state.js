@@ -8,14 +8,18 @@ const defaults = {
   voiceOnly: true, // answers are spoken only; no reply text on screen
   micMuted: false,
   locationEnabled: true,
-  followMe: true, // in the headset the dashboard glides back in front of you when you walk or turn away
+  followMe: false, // in the headset the dashboard stays where you put it; squeeze a grip on empty space to bring it back
+  moved: {}, // panels you moved with a controller: id -> [x, y, z, yaw] in dashboard space
   cameraAI: true,
   uiDistance: 1.8, // metres, in the headset
   uiScale: 1.0,
 };
 
 function loadPrefs() {
-  try { return { ...defaults, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { ...defaults }; }
+  let p;
+  try { p = { ...defaults, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { p = { ...defaults }; }
+  if (!p.layoutV) { p.followMe = false; p.layoutV = 2; } // the dashboard no longer follows by default (it made the layout drift)
+  return p;
 }
 
 export const prefs = loadPrefs();
@@ -42,7 +46,7 @@ export const state = {
   usage: null, // AI limits left, as the provider reports them
   weather: null,
   caps: null,
-  preview: false, // true when no BYTESTEIN server is reachable (browser preview)
+  local: false, // headset-only mode: no BYTESTEIN server, the headset calls Groq and Fish Audio itself (local.js)
   window: null, // currently open window id
   pending: [],
   conversationOpenUntil: 0,
