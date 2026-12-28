@@ -43,6 +43,7 @@ export const state = {
   camera: { supported: null, permission: 'unknown', busy: false },
   scene: null, // room labels from Space Setup (plane/mesh detection)
   messages: null, // {connected, unread, latest}
+  todos: [], // today's to-do list (todos.js)
   usage: null, // AI limits left, as the provider reports them
   weather: null,
   caps: null,
