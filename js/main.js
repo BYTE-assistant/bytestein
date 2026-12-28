@@ -184,6 +184,7 @@ function start() {
   scene.add(sun);
 
   dash = new THREE.Group();
+  dash.rotation.order = 'YXZ'; // yaw, then pitch: the dashboard tilts with your head without rolling
   scene.add(dash);
 
   const actions = {
@@ -286,8 +287,10 @@ function routeTyped(v) {
 }
 
 // ------------------------------------------------------------------ layout & theme
+const XR_FIT = 0.72;
 function layout() {
-  const R = prefs.uiDistance, s = prefs.uiScale, xr = state.xr.active;
+  // In the headset the whole dashboard is drawn a bit smaller (about 65° x 35°) so all of it fits in one view.
+  const xr = state.xr.active, R = prefs.uiDistance, s = prefs.uiScale * (xr ? XR_FIT : 1);
   // In the headset: one curved, upright surface at a single distance (placementXR), so the layout stays neat as you
   // move your head. In the flat view panels keep the reference's gentle perspective.
   const tilt = xr ? 1 : 0.12;
@@ -555,8 +558,12 @@ async function setupXR() {
     c.userData = { line, dot, hit: null };
     c.addEventListener('selectstart', () => { if (!c.userData.grab) activate(c.userData.hit); });
     // Grip: squeeze while pointing at a panel to pick it up and move it; squeeze anywhere else to bring the dashboard in front of you.
-    c.addEventListener('squeezestart', () => grabStart(c));
-    c.addEventListener('squeezeend', () => grabEnd(c));
+    c.addEventListener('squeezestart', () => { c.userData.squeeze = { t: performance.now(), panel: c.userData.hit?.panel || null }; });
+    c.addEventListener('squeezeend', () => {
+      const sq = c.userData.squeeze; c.userData.squeeze = null;
+      if (c.userData.grab) return grabEnd(c);
+      if (sq && !sq.panel && performance.now() - sq.t < 600) grabStart(c); // quick squeeze on empty space: recenter
+    });
     c.addEventListener('connected', (e) => { c.userData.source = e.data; });
     c.addEventListener('disconnected', () => { c.userData.source = null; });
     scene.add(c);
@@ -702,7 +709,7 @@ function recenter() {
   const pos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
   const dir = new THREE.Vector3(0, 0, -1).transformDirection(cam.matrixWorld);
   dash.position.copy(pos);
-  dash.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0);
+  dash.rotation.set(prefs.followMe ? Math.max(-0.7, Math.min(0.5, Math.asin(dir.y))) : 0, Math.atan2(-dir.x, -dir.z), 0);
   layout();
 }
 
@@ -711,24 +718,28 @@ const _eye = new THREE.Vector3();
 const _size = new THREE.Vector2();
 const _head = new THREE.Vector3(), _fwd = new THREE.Vector3();
 let following = false;
-/** Follow: once you turn your head ~30° or step ~0.3 m away (or sit / stand), the whole dashboard glides back in front
- *  of you, keeping its layout. It never moves while you're pointing at, touching or holding a panel. */
-function followHead(dt, pointing) {
+/** Follow: the whole dashboard comes with your head, smoothly, left/right and up/down, and keeps its layout.
+ *  A tiny head movement (under ~7°) doesn't move it, so it doesn't wobble while you read; anything more and it
+ *  glides back to the centre of your view. It slows right down while you point at a panel and stops while you
+ *  touch or hold one, so buttons don't slide away mid-press. */
+function followHead(dt, pointing, holding) {
+  if (holding) { following = false; return; }
   const cam = renderer.xr.getCamera();
   _head.setFromMatrixPosition(cam.matrixWorld);
   _fwd.set(0, 0, -1).transformDirection(cam.matrixWorld);
-  if (Math.abs(_fwd.y) > 0.9) return; // looking straight up or down: no reliable heading
-  const yaw = Math.atan2(-_fwd.x, -_fwd.z);
-  let dYaw = yaw - dash.rotation.y;
+  if (Math.abs(_fwd.y) > 0.95) return; // looking straight up or down: no reliable heading
+  let dYaw = Math.atan2(-_fwd.x, -_fwd.z) - dash.rotation.y;
   dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
-  const dist = Math.hypot(_head.x - dash.position.x, _head.z - dash.position.z);
-  const dy = Math.abs(_head.y - dash.position.y);
-  if (!following && !pointing && (dist > 0.3 || dy > 0.25 || Math.abs(dYaw) > 0.52)) following = true;
+  const pitch = Math.max(-0.7, Math.min(0.5, Math.asin(_fwd.y))); // up to ~40° down, ~29° up
+  const dPitch = pitch - dash.rotation.x;
+  const dist = _head.distanceTo(dash.position);
+  if (!following && (Math.abs(dYaw) > 0.12 || Math.abs(dPitch) > 0.14 || dist > 0.12)) following = true;
   if (!following) return;
-  const k = 1 - Math.exp(-dt * 4.5);
+  const k = 1 - Math.exp(-dt * (pointing ? 1.2 : 4));
   dash.position.lerp(_head, k);
   dash.rotation.y += dYaw * k;
-  if (dist < 0.02 && dy < 0.02 && Math.abs(dYaw) < 0.02) following = false;
+  dash.rotation.x += dPitch * k;
+  if (Math.abs(dYaw) < 0.01 && Math.abs(dPitch) < 0.01 && dist < 0.01) following = false;
 }
 let lastMicKey = '', lastTheme = null;
 function frame(t, xrFrame) {
@@ -759,6 +770,11 @@ function frame(t, xrFrame) {
       else _tip.copy(ray.origin).addScaledVector(ray.direction, 0.03);
       const touched = poke(c, _tip);
       const hit = touched || hitTest(ray);
+      // holding the grip ~0.4 s on the same panel picks it up (a quick squeeze never moves anything)
+      const sq = c.userData.squeeze;
+      if (sq && sq.panel && !c.userData.grab && performance.now() - sq.t > 400) {
+        if (hit?.panel === sq.panel) grabStart(c); else c.userData.squeeze = null;
+      }
       const g = c.userData.grab;
       if (g) { // holding a panel: thumbstick pushes it away or pulls it closer; it stays upright and facing you
         const ax = src.gamepad?.axes?.[3] || 0;
@@ -781,7 +797,7 @@ function frame(t, xrFrame) {
     if (xrFrame) readScene(xrFrame);
   }
 
-  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.hit || c.userData.grab || c.userData.touching));
+  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.hit), controllers.some((c) => c.userData.grab || c.userData.touching));
 
   // headset float
   if (headset.userData.base) {
