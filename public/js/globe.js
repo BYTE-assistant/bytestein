@@ -7,23 +7,25 @@ async function landTexture(light) {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
-  g.fillStyle = light ? 'rgba(120,128,140,0.55)' : 'rgba(22,24,28,0.62)';
+  const yOf = (lat) => ((90 - lat) / 180) * H;
+  const band = (stops) => { const gr = g.createLinearGradient(0, 0, 0, H); for (const [lat, col] of stops) gr.addColorStop((90 - lat) / 180, col); return gr; };
+  // oceans: deep blue towards the poles, brighter blue in the tropics
+  g.fillStyle = band([[90, '#0b2a55'], [50, '#114a8f'], [0, '#1f78c8'], [-50, '#114a8f'], [-90, '#0b2a55']]);
   g.fillRect(0, 0, W, H);
-  // graticule
-  g.strokeStyle = light ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.10)';
-  g.lineWidth = 1.2;
-  for (let lon = -180; lon <= 180; lon += 15) { const x = ((lon + 180) / 360) * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
-  for (let lat = -75; lat <= 75; lat += 15) { const y = ((90 - lat) / 180) * H; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
-  g.fillStyle = light ? 'rgba(250,251,253,0.95)' : 'rgba(150,156,166,0.92)';
-  g.strokeStyle = light ? 'rgba(90,96,108,0.6)' : 'rgba(255,255,255,0.55)';
-  g.lineWidth = 1.5;
-  for (const ring of rings) {
-    g.beginPath();
-    ring.forEach(([lon, lat], i) => { const x = ((lon + 180) / 360) * W, y = ((90 - lat) / 180) * H; i ? g.lineTo(x, y) : g.moveTo(x, y); });
-    g.closePath();
-    g.fill();
-    g.stroke();
-  }
+  const path = (ring) => { g.beginPath(); ring.forEach(([lon, lat], i) => { const x = ((lon + 180) / 360) * W, y = yOf(lat); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); };
+  // shallow water glow along the coasts
+  g.strokeStyle = 'rgba(90,200,235,0.55)'; g.lineWidth = 9; g.lineJoin = 'round';
+  for (const ring of rings) { path(ring); g.stroke(); }
+  // land, coloured by climate band: ice, forest, steppe, desert, rainforest
+  g.fillStyle = band([[90, '#f4f7fa'], [72, '#e9eef2'], [64, '#6f8f5a'], [52, '#3f7a3a'], [40, '#5f8f3f'], [33, '#c9a96a'], [22, '#d9b878'], [14, '#8a9a48'],
+    [5, '#2f7a32'], [-5, '#2f7a32'], [-15, '#7f9846'], [-24, '#d2ad6c'], [-32, '#b89a5e'], [-42, '#5f8f43'], [-55, '#7d9466'], [-62, '#eef2f5'], [-90, '#ffffff']]);
+  for (const ring of rings) { path(ring); g.fill(); }
+  g.strokeStyle = 'rgba(30,45,30,0.35)'; g.lineWidth = 1.2;
+  for (const ring of rings) { path(ring); g.stroke(); }
+  // faint grid
+  g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 1;
+  for (let lon = -180; lon <= 180; lon += 30) { const x = ((lon + 180) / 360) * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  for (let lat = -60; lat <= 60; lat += 30) { const y = yOf(lat); g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -44,13 +46,13 @@ export class Globe {
     this.earth = new THREE.Group();
     this.spinner.add(this.earth);
     this.clipPlanes = [];
-    this.material = new THREE.MeshStandardMaterial({ toneMapped: false, color: 0xffffff, roughness: 0.75, metalness: 0.05, transparent: true, opacity: 0.95,
-      clippingPlanes: this.clipPlanes, emissive: 0x15171b, emissiveIntensity: 0.5 });
+    this.material = new THREE.MeshStandardMaterial({ toneMapped: false, color: 0xffffff, roughness: 0.6, metalness: 0.05, transparent: true, opacity: 1,
+      clippingPlanes: this.clipPlanes, emissive: 0x0a1626, emissiveIntensity: 0.35 });
     this.sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), this.material);
     this.earth.add(this.sphere);
     // rim glow
     this.rim = new THREE.Mesh(new THREE.SphereGeometry(1.02, 64, 48), new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: new THREE.Color('#ffffff') } }, transparent: true, depthWrite: false, clipping: true, clippingPlanes: this.clipPlanes,
+      uniforms: { uColor: { value: new THREE.Color('#7cc4ff') } }, /* blue atmosphere */ transparent: true, depthWrite: false, clipping: true, clippingPlanes: this.clipPlanes,
       blending: THREE.AdditiveBlending, side: THREE.BackSide,
       vertexShader: `#include <clipping_planes_pars_vertex>
         varying vec3 vN; varying vec3 vV; void main(){ vec4 mvPosition = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mvPosition.xyz);
@@ -92,9 +94,9 @@ export class Globe {
     const t = await landTexture(light);
     this.material.map?.dispose();
     this.material.map = t;
-    this.material.emissive.set(light ? 0x8a919c : 0x15171b);
+    this.material.emissive.set(light ? 0x1a2a3a : 0x0a1626); // keep the colours rich in both themes
     this.material.needsUpdate = true;
-    this.rim.material.uniforms.uColor.value.set(light ? '#ffffff' : '#dfe6f0');
+    this.rim.material.uniforms.uColor.value.set('#7cc4ff'); // blue atmosphere
     this.ring.material.color.set(light ? 0x5a616e : 0xffffff);
   }
 

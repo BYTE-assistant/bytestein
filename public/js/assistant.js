@@ -5,6 +5,7 @@ import { deviceContext, captureFrame } from './device.js';
 import { openCommand, findApp } from './apps.js';
 import * as todos from './todos.js';
 import * as music from './music.js';
+import * as calendar from './calendar.js';
 import * as lock from './voicelock.js';
 import { songList, keys as localKeys } from './local.js';
 
@@ -79,6 +80,9 @@ export class Assistant {
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
     if (await this.musicCommand(command)) return; // instant: no AI round trip (except making a playlist)
     if (await this.todoCommand(command)) return; // instant: no AI round trip
+    if (await this.calendarCommand(command)) return; // instant: "what's on my calendar tomorrow"
+    if (await this.weatherCommand(command)) return; // instant: "what's the weather", "will it rain tomorrow"
+    if (await this.folderCommand(command)) return; // instant: "open my photos", "open the presentation you made"
     const name = openCommand(command);
     const app = name && findApp(name);
     if (app) return this.openApp(app, command); // instant: no AI round trip
@@ -138,6 +142,94 @@ export class Assistant {
     const started = music.playSongs(r.songs, r.name).catch(fail);
     await say(`Here's your ${r.name} playlist, ${this.title}: ${r.songs.length} songs, starting with ${r.songs[0].replace(' - ', "'s ")}.`);
     await started;
+    return true;
+  }
+
+  /** Questions about the headset's calendar, answered at once. Adding, moving or deleting goes to the AI, which understands dates. */
+  async calendarCommand(command) {
+    const c = command.toLowerCase();
+    const about = /\b(calendar|schedule|agenda|appointments?|events?|meetings?|plans)\b/.test(c) || /\bwhat (do i have|have i got|am i doing)\b/.test(c);
+    if (!about) return false;
+    if (/\b(add|create|put|book|set up|move|change|reschedule|cancel|delete|remove|remind|schedule (?:a|an|me|my|it|the))\b/.test(c)) return false; // the AI handles changes
+    if (!/\b(what|what's|whats|show|open|do i have|any|anything|read|tell|is there|how many|check)\b/.test(c)) return false;
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    let span = 1, name = 'today';
+    if (/tomorrow/.test(c)) { day.setDate(day.getDate() + 1); name = 'tomorrow'; }
+    else if (/\b(this week|week|next few days|coming days)\b/.test(c)) { span = 7; name = 'this week'; }
+    this.caption(command, 'user');
+    this.ui.openWindow('calendar', { day: day.toISOString() });
+    const list = calendar.between(day, new Date(day.getTime() + span * 864e5));
+    const tm = (e) => (e.allDay ? 'all day' : 'at ' + new Date(e.start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
+    const dn = (e) => (span > 1 ? new Date(e.start).toLocaleDateString('en-US', { weekday: 'long' }) + ' ' : '');
+    const line = list.length
+      ? `You have ${list.length === 1 ? 'one event' : list.length + ' events'} ${name}, ${this.title}: ${list.map((e) => `${e.title}, ${dn(e)}${tm(e)}`).join('; ')}.`
+      : `Nothing on your calendar ${name}, ${this.title}.`;
+    this.caption(line);
+    await this.voice.speak(line);
+    return true;
+  }
+
+  /** Weather questions about where you are: answered at once from the live forecast, with the Weather app open. */
+  async weatherCommand(command) {
+    const c = command.toLowerCase();
+    if (!/\b(weather|forecast|temperature|rain|raining|sunny|snow|snowing|hot|cold|warm|umbrella|degrees)\b/.test(c)) return false;
+    if (!/\b(what|what's|whats|how|will|is|should|open|show|tell|do i need|going to|gonna)\b/.test(c)) return false;
+    if (/\b(in|at|for)\s+(?!the\b|today\b|tomorrow\b|this\b|my\b|here\b)[a-z]{3,}/.test(c.replace(/\b(in|for) (the )?(morning|afternoon|evening|week|weekend)\b/g, ''))) return false; // another place: the AI answers
+    const W = state.weather;
+    this.caption(command, 'user');
+    this.ui.openWindow('weather');
+    const say = async (line) => { this.caption(line); await this.voice.speak(line); };
+    if (!W?.current) { await say(state.location?.error ? `I need your location for the weather, ${this.title}.` : `The forecast is still loading, ${this.title}.`); return true; }
+    const r = (n) => Math.round(n);
+    const day = (d, name) => `${name}: ${d.condition.toLowerCase()}, between ${r(d.min)} and ${r(d.max)} degrees${d.rain >= 30 ? `, with a ${d.rain}% chance of rain` : ''}`;
+    if (/tomorrow/.test(c) && W.daily?.[1]) {
+      const d = W.daily[1], wet = d.rain >= 50 || /rain|shower|drizzle|thunder/i.test(d.condition);
+      await say(`${day(d, 'Tomorrow')}.${/umbrella|rain/.test(c) ? (wet ? ' Take an umbrella.' : ' You shouldn’t need an umbrella.') : ''}`);
+      return true;
+    }
+    if (/\b(week|weekend|next few days|coming days)\b/.test(c) && W.daily?.length > 3) {
+      await say(W.daily.slice(1, 4).map((d) => day(d, new Date(d.date + 'T12:00').toLocaleDateString('en-US', { weekday: 'long' }))).join('. ') + '.');
+      return true;
+    }
+    const t = W.daily?.[0], cur = W.current;
+    const wet = (t?.rain ?? 0) >= 50 || /rain|shower|drizzle|thunder/i.test(cur.condition);
+    await say(`It's ${r(cur.temperature)} degrees and ${cur.condition.toLowerCase()}${cur.feels != null && Math.abs(cur.feels - cur.temperature) >= 2 ? `, feeling like ${r(cur.feels)}` : ''}.`
+      + (t ? ` Today ranges from ${r(t.min)} to ${r(t.max)}.` : '') + (/umbrella|rain/.test(c) ? (wet ? ' Rain is likely, so take an umbrella.' : ' No rain expected.') : ''));
+    return true;
+  }
+
+  /** "Open my photos" opens the Photos folder; "show me the picture you made" opens the newest one. Same for
+   *  presentations, documents and spreadsheets. False if it isn't about those. */
+  async folderCommand(command) {
+    const c = command.toLowerCase();
+    if (!/\b(open|show|see|view|display|bring up|pull up|where (?:is|are))\b/.test(c)) return false;
+    const kinds = [
+      ['Photos', /\b(photos?|pictures?|pics?|images?|drawings?)\b/, 'photo'],
+      ['Presentations', /\b(presentations?|power ?points?|slides?|slide ?shows?|decks?)\b/, 'presentation'],
+      ['Documents', /\b(documents?|docs?|word (?:files?|documents?)|reports?|letters?)\b/, 'document'],
+      ['Spreadsheets', /\b(spreadsheets?|excel(?: files?)?|sheets?|budgets?|trackers?)\b/, 'spreadsheet'],
+    ];
+    const k = kinds.find(([, re]) => re.test(c));
+    if (!k) return false;
+    const [folder, , word] = k;
+    this.caption(command, 'user');
+    // one particular file: "the photo you made", "my last presentation", "that picture"
+    const one = /\b(last|latest|newest|recent|that|the one|you (?:just )?(?:made|created|drew|did|generated)|it)\b/.test(c) && !new RegExp(`\\b${word}s\\b`).test(c.replace(/\bslides\b/, 'slide'));
+    if (one) {
+      let items = [];
+      try { items = (await get(`/api/files?path=${encodeURIComponent(folder)}`)).items.filter((f) => !f.dir); } catch {}
+      items.sort((a, b) => String(b.modified).localeCompare(String(a.modified)));
+      if (items[0]) {
+        this.ui.openWindow('filepreview', { path: items[0].path });
+        await this.voice.speak(`Here's ${items[0].name.replace(/\.[^.]+$/, '')}, ${this.title}.`);
+        return true;
+      }
+      this.ui.openWindow('files', { path: folder });
+      await this.voice.speak(`You don't have any ${word}s yet, ${this.title}.`);
+      return true;
+    }
+    this.ui.openWindow('files', { path: folder });
+    await this.voice.speak(`Your ${folder.toLowerCase()}, ${this.title}.`);
     return true;
   }
 
@@ -360,6 +452,21 @@ export class Assistant {
       if (state.sleep) return; // no unnecessary background work while asleep
       try { set({ messages: await get('/api/messages/summary') }); } catch (e) { set({ messages: { error: e.message } }); }
     };
+    // calendar: a chime and BYTESTEIN's voice before each event and when it starts (also in sleep mode)
+    const events = async () => {
+      for (const { event: e, kind } of calendar.due()) {
+        const where = e.location ? ` at ${e.location}` : '';
+        const msg = e.allDay ? `Today, ${this.title}: ${e.title}.`
+          : kind === 'before' ? `${this.title}, ${e.title} starts in ${e.remind} minutes${where}.` : `${this.title}, it's time for ${e.title}${where}.`;
+        calendar.chime();
+        this.ui.showCard({ title: 'Calendar', body: `${e.title}\n${e.allDay ? 'Today' : new Date(e.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${where}` });
+        this.caption(msg);
+        await new Promise((ok) => setTimeout(ok, 700));
+        await this.voice.speak(msg);
+      }
+    };
+    events();
+    setInterval(events, 20000);
     setInterval(reminders, 30000);
     setInterval(messages, 120000);
     reminders();

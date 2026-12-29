@@ -6,6 +6,8 @@ import { state, set, prefs, savePrefs } from './state.js';
 import { get, post, del, openFile } from './api.js';
 import { deviceInfo, initLocation, initCamera } from './device.js';
 import { zone } from './time.js';
+import { WeatherScene } from './weatherfx.js';
+import { weatherIcon, conditionOf } from './today.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, saveKeys, geminiProblem } from './local.js';
 
@@ -37,6 +39,8 @@ export class Windows {
     this.data = {};
     this.panel = new Panel({ id: 'window', ...WIN, R: 1.5, renderOrder: 5, backdrop: true, draw: (ctx, T, p) => this.draw(ctx, T, p) });
     this.panel.setVisible(false);
+    this.wx = new WeatherScene(); // animated sky for the Weather app
+    this.panel.mesh.add(this.wx.mesh);
   }
 
   // ------------------------------------------------------------ navigation
@@ -105,7 +109,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -120,6 +124,7 @@ export class Windows {
     ctx.fillStyle = T.strokeDim;
     ctx.fillRect(18, 56, p.w - 36, 1);
 
+    this.wx.mesh.visible = false; // the Weather app turns it on
     // scrollable body
     ctx.save();
     ctx.beginPath();
@@ -192,6 +197,8 @@ export class Windows {
     const tiles = [
       { title: 'Good Morning', icon: 'sun', run: () => this.h.assistant.goodMorning() },
       { title: 'Music', icon: 'music', run: () => this.open('music', {}, { push: true }) },
+      { title: 'Weather', icon: 'cloud-sun', run: () => this.open('weather', {}, { push: true }) },
+      { title: 'Calendar', icon: 'calendar', run: () => this.open('calendar', {}, { push: true }) },
       { title: 'Conversation', icon: 'messages-square', run: () => this.open('transcript', {}, { push: true }) },
       { title: 'Reminders', icon: 'bell', run: () => this.open('reminders', {}, { push: true }) },
       { title: 'Files', icon: 'folder', run: () => this.open('files') },
@@ -274,7 +281,33 @@ export class Windows {
     y += 42;
     if (path) y = this.row(ctx, T, p, 'up', y, { iconName: 'arrow-left', title: '..', h: 38, onClick: () => this.open('files', { path: path.split('/').slice(0, -1).join('/') }) });
     if (!d) return this.para(ctx, T, p, 'Loading…', y);
-    if (!d.items.length) return this.para(ctx, T, p, 'This folder is empty. Ask Byte to create a document, presentation or spreadsheet, or upload files in 2D mode.', y);
+    if (!d.items.length) return this.para(ctx, T, p, ({ Photos: 'No photos yet. Say “Byte, make me a picture of a sunset over Beirut”.', Presentations: 'No presentations yet. Say “Byte, make me a presentation about…”.',
+      Documents: 'No documents yet. Say “Byte, write me a report about…”.', Spreadsheets: 'No spreadsheets yet. Say “Byte, make me a budget spreadsheet”.' })[path]
+      || 'This folder is empty. Ask Byte to create a document, presentation or spreadsheet, or upload files in 2D mode.', y);
+    // photos: a grid of pictures you can touch
+    const pics = d.items.filter((f) => !f.dir && /^(png|jpe?g|webp|gif)$/.test(f.type));
+    if (pics.length && pics.length === d.items.length) {
+      const cols = 3, gap = 10, cw = (p.w - 52 - gap * (cols - 1)) / cols, ch = cw * 0.75;
+      this._thumbs ||= new Map();
+      pics.forEach((f, i) => {
+        const x = 26 + (i % cols) * (cw + gap), yy = y + Math.floor(i / cols) * (ch + 30);
+        let t = this._thumbs.get(f.path);
+        if (!t) {
+          t = { img: null }; this._thumbs.set(f.path, t);
+          get(`/api/files/preview?path=${encodeURIComponent(f.path)}`).then((pv) => { if (pv.image) t.img = Object.assign(new Image(), { src: pv.image, onload: () => this.refresh() }); }).catch(() => {});
+        }
+        const hov = p.region('ph' + i, x, yy, cw, ch + 24, () => this.open('filepreview', { path: f.path }, { push: true }));
+        ctx.save(); roundRectPath(ctx, x, yy, cw, ch, 12); ctx.fillStyle = T.hover; ctx.fill(); ctx.clip();
+        if (t.img?.complete && t.img.naturalWidth) {
+          const s = Math.max(cw / t.img.naturalWidth, ch / t.img.naturalHeight), w = t.img.naturalWidth * s, h = t.img.naturalHeight * s;
+          ctx.drawImage(t.img, x + (cw - w) / 2, yy + (ch - h) / 2, w, h);
+        } else icon(ctx, 'image', x + cw / 2 - 14, yy + ch / 2 - 14, 28, T.textDim, 1.6);
+        ctx.restore();
+        if (hov) { roundRectPath(ctx, x, yy, cw, ch, 12); ctx.lineWidth = 2; ctx.strokeStyle = T.text; ctx.stroke(); }
+        text(ctx, f.name.replace(/\.[^.]+$/, ''), x + 2, yy + ch + 17, { size: 11.5, color: T.textDim, maxWidth: cw - 4 });
+      });
+      return y + Math.ceil(pics.length / cols) * (ch + 30);
+    }
     d.items.forEach((f, i) => {
       y = this.row(ctx, T, p, 'f' + i, y, { iconName: fileIcon(f.type), title: f.name, subtitle: f.dir ? 'Folder' : `${f.type.toUpperCase()} · ${fmtSize(f.size)}`,
         right: new Date(f.modified).toLocaleDateString(), onClick: () => (f.dir ? this.open('files', { path: f.path }) : this.open('filepreview', { path: f.path }, { push: true })) });
@@ -475,6 +508,131 @@ export class Windows {
   }
 
   // ------------------------------------------------------------ Messages
+  // ------------------------------------------------------------ Weather
+  v_weather(ctx, T, p) {
+    const W = state.weather, L = state.location;
+    let y = 4;
+    if (!W || W.error || !W.current) {
+      return this.para(ctx, T, p, W?.error ? 'The weather service didn’t answer. I’ll try again in a couple of minutes.' : !L || L.error ? 'The weather needs your location: Settings → Privacy → Location.' : 'Loading the weather…', y);
+    }
+    const c = W.current, today = W.daily?.[0];
+    // the animated sky, seen through a hole in the window
+    const sh = 176, sx = 14, sw = p.w - 28;
+    if (this.scroll < 4) {
+      ctx.save(); roundRectPath(ctx, sx, y, sw, sh, 18); ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill(); ctx.restore();
+      this.wx.place(p, sx, BODY_Y + y, sw, sh);
+      this.wx.set(c.code ?? 0, c.isDay ?? 1);
+      this.wx.mesh.visible = true;
+    } else { roundRectPath(ctx, sx, y, sw, sh, 18); ctx.fillStyle = T.hover; ctx.fill(); }
+    const white = '#ffffff', soft = 'rgba(255,255,255,0.86)';
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 8;
+    text(ctx, (L?.label || 'Your location').toUpperCase(), sx + 22, y + 30, { size: 12, weight: 600, color: soft, spacing: 0.5, maxWidth: 280 });
+    text(ctx, `${Math.round(c.temperature)}°`, sx + 18, y + 104, { size: 64, weight: 300, color: white });
+    text(ctx, c.condition, sx + 22, y + 134, { size: 17, weight: 600, color: white, maxWidth: 260 });
+    const sub = [c.feels != null ? `Feels ${Math.round(c.feels)}°` : '', today ? `H ${Math.round(today.max)}°  L ${Math.round(today.min)}°` : ''].filter(Boolean).join(' · ');
+    text(ctx, sub, sx + 22, y + 158, { size: 12.5, color: soft });
+    if (c.humidity != null) text(ctx, `Humidity ${Math.round(c.humidity)}%`, sx + sw - 22, y + 140, { size: 12, color: soft, align: 'right' });
+    if (c.wind != null) text(ctx, `Wind ${Math.round(c.wind)} km/h`, sx + sw - 22, y + 158, { size: 12, color: soft, align: 'right' });
+    ctx.restore();
+    y += sh + 14;
+    // next hours
+    const hourLabel = (t) => { const hh = +t.slice(11, 13); return hh === 0 ? '12a' : hh === 12 ? '12p' : hh > 12 ? `${hh - 12}p` : `${hh}a`; };
+    const iconFor = (code, day) => { const n = weatherIcon(conditionOf(code)); return day ? n : n === 'sun' ? 'moon' : n === 'cloud-sun' ? 'cloud' : n; };
+    if (W.hourly?.length) {
+      text(ctx, 'NEXT HOURS', 26, y + 10, { size: 11.5, weight: 600, color: T.textDim, spacing: 0.4 });
+      y += 18;
+      const hrs = W.hourly.filter((_, i) => i % 2 === 0).slice(0, 8), cw = (p.w - 52) / hrs.length;
+      hrs.forEach((h, i) => {
+        const x = 26 + i * cw + cw / 2;
+        text(ctx, hourLabel(h.time), x, y + 14, { size: 11.5, color: T.textDim, align: 'center' });
+        icon(ctx, iconFor(h.code, h.isDay), x - 11, y + 22, 22, T.text, 1.7);
+        text(ctx, `${Math.round(h.temp)}°`, x, y + 64, { size: 13.5, weight: 600, color: T.text, align: 'center' });
+        if (h.rain >= 20) text(ctx, `${h.rain}%`, x, y + 80, { size: 10.5, color: '#7fb5ff', align: 'center' });
+      });
+      y += 92;
+    }
+    // 7 days, with a coloured range bar
+    if (W.daily?.length > 1) {
+      text(ctx, '7 DAYS', 26, y + 10, { size: 11.5, weight: 600, color: T.textDim, spacing: 0.4 });
+      y += 18;
+      const lo = Math.min(...W.daily.map((d) => d.min)), hi = Math.max(...W.daily.map((d) => d.max)), span = Math.max(1, hi - lo);
+      W.daily.forEach((d, i) => {
+        const day = i === 0 ? 'Today' : new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' });
+        text(ctx, day, 26, y + 22, { size: 14, weight: 600, color: T.text });
+        icon(ctx, weatherIcon(d.condition), 100, y + 9, 20, T.text, 1.7);
+        if (d.rain >= 20) text(ctx, `${d.rain}%`, 130, y + 23, { size: 11, color: '#7fb5ff' });
+        const bx = 230, bw = p.w - 330;
+        text(ctx, `${Math.round(d.min)}°`, bx - 10, y + 22, { size: 13, color: T.textDim, align: 'right' });
+        roundRectPath(ctx, bx, y + 15, bw, 5, 2.5); ctx.fillStyle = T.track || 'rgba(255,255,255,0.15)'; ctx.fill();
+        const x0 = bx + ((d.min - lo) / span) * bw, x1 = bx + ((d.max - lo) / span) * bw;
+        const g = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+        g.addColorStop(0, '#5ab0ff'); g.addColorStop(0.5, '#ffd25a'); g.addColorStop(1, '#ff7a45');
+        roundRectPath(ctx, x0, y + 15, Math.max(6, x1 - x0), 5, 2.5); ctx.fillStyle = g; ctx.fill();
+        text(ctx, `${Math.round(d.max)}°`, bx + bw + 10, y + 22, { size: 13, weight: 600, color: T.text });
+        y += 34;
+      });
+    }
+    return this.para(ctx, T, p, 'Live from Open-Meteo for where you are. Ask “Byte, will it rain tomorrow?”', y + 4, { size: 11.5 });
+  }
+
+  // ------------------------------------------------------------ Calendar (kept on this headset)
+  v_calendar(ctx, T, p) {
+    const C = this.h.calendar;
+    const sel = new Date(this.params.day || Date.now()); sel.setHours(0, 0, 0, 0);
+    const month = new Date(sel.getFullYear(), sel.getMonth(), 1);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    let y = 2;
+    // month header with arrows
+    const go = (d) => { this.params = { ...this.params, day: d.toISOString() }; this.refresh(); };
+    p.region('cprev', 20, y, 34, 34, () => go(new Date(month.getFullYear(), month.getMonth() - 1, 1)));
+    p.region('cnext', p.w - 54, y, 34, 34, () => go(new Date(month.getFullYear(), month.getMonth() + 1, 1)));
+    ctx.save(); ctx.translate(37, y + 17); ctx.scale(-1, 1); icon(ctx, 'chevron-right', -9, -9, 18, T.text, 2.2); ctx.restore();
+    icon(ctx, 'chevron-right', p.w - 46, y + 8, 18, T.text, 2.2);
+    text(ctx, month.toLocaleDateString([], { month: 'long', year: 'numeric' }), p.w / 2, y + 23, { size: 16, weight: 600, color: T.text, align: 'center' });
+    y += 42;
+    // weekday names (Monday first)
+    const cw = (p.w - 48) / 7, names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    names.forEach((n, i) => text(ctx, n, 24 + i * cw + cw / 2, y + 10, { size: 11, weight: 600, color: T.textDim, align: 'center' }));
+    y += 18;
+    const startCol = (month.getDay() + 6) % 7, days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+    const monthEvents = C.between(month, new Date(month.getFullYear(), month.getMonth() + 1, 1));
+    const rows = Math.ceil((startCol + days) / 7), ch = 34;
+    for (let d = 1; d <= days; d++) {
+      const i = startCol + d - 1, x = 24 + (i % 7) * cw, yy = y + Math.floor(i / 7) * ch;
+      const date = new Date(month.getFullYear(), month.getMonth(), d);
+      const isSel = date.getTime() === sel.getTime(), isToday = date.getTime() === today.getTime();
+      const hov = p.region('cd' + d, x + 2, yy, cw - 4, ch - 2, () => go(date));
+      if (isSel || hov) { roundRectPath(ctx, x + cw / 2 - 15, yy + 1, 30, 30, 15); ctx.fillStyle = isSel ? T.text : T.hover; ctx.fill(); }
+      else if (isToday) { roundRectPath(ctx, x + cw / 2 - 15, yy + 1, 30, 30, 15); ctx.lineWidth = 1.5; ctx.strokeStyle = T.text; ctx.stroke(); }
+      text(ctx, String(d), x + cw / 2, yy + 21, { size: 13, weight: isToday || isSel ? 700 : 500, color: isSel ? (T.name === 'light' ? '#ffffff' : '#111') : T.text, align: 'center' });
+      const n = monthEvents.filter((e) => { const s = new Date(e.start); s.setHours(0, 0, 0, 0); return s.getTime() === date.getTime(); }).length;
+      for (let k = 0; k < Math.min(n, 3); k++) { ctx.beginPath(); ctx.arc(x + cw / 2 - (Math.min(n, 3) - 1) * 3 + k * 6, yy + 32, 2, 0, Math.PI * 2); ctx.fillStyle = '#5ab0ff'; ctx.fill(); }
+    }
+    y += rows * ch + 12;
+    // the chosen day
+    ctx.fillStyle = T.strokeDim; ctx.fillRect(18, y, p.w - 36, 1);
+    y += 12;
+    const label = sel.getTime() === today.getTime() ? 'Today' : sel.getTime() === today.getTime() + 864e5 ? 'Tomorrow' : sel.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    text(ctx, label, 26, y + 18, { size: 15, weight: 600, color: T.text });
+    pillButton(ctx, T, p, 'cadd', p.w - 150, y, 126, 30, '+ Add event', () => this.h.promptText('New event, e.g. “Dentist at 4 PM”', '', (v) => {
+      if (v) this.h.assistant.send(`Add to my calendar on ${sel.toDateString()}: ${v}`);
+    }), { size: 12.5, active: true });
+    y += 42;
+    const list = C.between(sel, new Date(sel.getTime() + 864e5));
+    if (!list.length) y = this.para(ctx, T, p, 'Nothing on this day. Say “Byte, add dinner with Ali on Friday at 8”.', y, { size: 12.5 });
+    list.forEach((e) => {
+      const time = e.allDay ? 'All day' : new Date(e.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() }) + (e.end ? ' – ' + new Date(e.end).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() }) : '');
+      roundRectPath(ctx, 14, y, p.w - 28, 50, 14); ctx.fillStyle = T.hover; ctx.fill();
+      roundRectPath(ctx, 24, y + 10, 4, 30, 2); ctx.fillStyle = '#5ab0ff'; ctx.fill();
+      text(ctx, e.title, 40, y + 22, { size: 14, weight: 600, color: T.text, maxWidth: p.w - 130 });
+      text(ctx, time + (e.location ? ` · ${e.location}` : '') + (e.remind && !e.allDay ? ` · reminder ${e.remind} min before` : ''), 40, y + 40, { size: 11.5, color: T.textDim, maxWidth: p.w - 130 });
+      const dh = p.region('cdel-' + e.id, p.w - 58, y + 9, 32, 32, () => this.h.confirmLocal(`Delete “${e.title}”?`, () => C.remove(e.id)));
+      icon(ctx, 'trash-2', p.w - 52, y + 15, 20, dh ? T.bad : T.textFaint, 1.7);
+      y += 56;
+    });
+    return this.para(ctx, T, p, 'Kept on this headset. BYTESTEIN reminds you with a chime and its voice before each event and when it starts, also in sleep mode.', y + 4, { size: 11.5 });
+  }
+
   // ------------------------------------------------------------ Music
   v_music(ctx, T, p) {
     const M = this.h.music, m = state.music;

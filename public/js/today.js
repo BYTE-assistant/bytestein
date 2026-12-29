@@ -22,19 +22,26 @@ export function weatherIcon(condition = '') {
   return 'cloud-sun';
 }
 
-// Straight from Open-Meteo (free, no key) when BYTESTEIN's server isn't reachable, e.g. the browser preview.
+// Straight from Open-Meteo (free, no key): now, the next 24 hours and 7 days.
 async function direct(lat, lon) {
   const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}`
-    + '&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1';
+    + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day'
+    + '&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25'
+    + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=7';
   const r = await fetch(u);
   if (!r.ok) throw new Error('weather ' + r.status);
   const j = await r.json();
+  const c = j.current;
   return {
     source: 'Open-Meteo',
-    current: { temperature: j.current.temperature_2m, condition: WMO[j.current.weather_code] || 'Unknown' },
-    daily: [{ max: j.daily.temperature_2m_max[0], min: j.daily.temperature_2m_min[0] }],
+    current: { temperature: c.temperature_2m, feels: c.apparent_temperature, humidity: c.relative_humidity_2m, wind: c.wind_speed_10m,
+      code: c.weather_code, isDay: c.is_day, condition: WMO[c.weather_code] || 'Unknown' },
+    hourly: j.hourly.time.map((t, i) => ({ time: t, temp: j.hourly.temperature_2m[i], code: j.hourly.weather_code[i], rain: j.hourly.precipitation_probability?.[i], isDay: j.hourly.is_day[i] })).slice(1),
+    daily: j.daily.time.map((t, i) => ({ date: t, max: j.daily.temperature_2m_max[i], min: j.daily.temperature_2m_min[i], code: j.daily.weather_code[i],
+      condition: WMO[j.daily.weather_code[i]] || 'Unknown', rain: j.daily.precipitation_probability_max?.[i], sunrise: j.daily.sunrise[i], sunset: j.daily.sunset[i] })),
   };
 }
+export const conditionOf = (code) => WMO[code] || 'Unknown';
 
 export function initToday() {
   const usage = async () => {
@@ -50,11 +57,11 @@ export function initToday() {
     const L = state.location;
     if (!L || L.error || busy) return;
     const k = `${L.lat.toFixed(1)},${L.lon.toFixed(1)}`;
-    if (k === key && Date.now() - at < 15 * 60e3) return;
+    if (k === key && Date.now() - at < 10 * 60e3) return;
     key = k; at = Date.now(); busy = true;
     try {
       let w;
-      try { w = await get(`/api/weather?lat=${L.lat.toFixed(3)}&lon=${L.lon.toFixed(3)}`); } catch { w = await direct(L.lat, L.lon); }
+      try { w = await direct(L.lat, L.lon); } catch { w = await get(`/api/weather?lat=${L.lat.toFixed(3)}&lon=${L.lon.toFixed(3)}`); }
       set({ weather: w });
     } catch {
       if (!state.weather) set({ weather: { error: true } });

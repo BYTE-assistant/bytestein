@@ -19,6 +19,7 @@ import { wall } from './time.js';
 import * as voiceLock from './voicelock.js';
 import * as todos from './todos.js';
 import * as music from './music.js';
+import * as calendar from './calendar.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -80,6 +81,7 @@ function askKeys() {
 window.addEventListener('bytestein:unauthorized', () => { if ($('pairing').hidden) ensurePaired(); });
 
 // ------------------------------------------------------------------ scene
+let sysFrames = 0, sysTime = 0; const startedAt = Date.now();
 let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
@@ -221,6 +223,7 @@ function start() {
     resetLayout: () => resetLayout(),
     todos,
     music,
+    calendar,
     promptText,
     dictate,
     upload,
@@ -232,7 +235,8 @@ function start() {
   dash.add(windows.panel.mesh);
   assistant = new Assistant({ voice, ui: {
     showCard: (c) => windows.showCard(c),
-    openWindow: (id, params) => openWindow(id, params),
+    // by voice a window always opens (or stays open); only the nav buttons toggle
+    openWindow: (id, params = {}) => (windows.view === id ? windows.open(id, { ...windows.params, ...params }) : openWindow(id, params)),
     closeWindow: () => windows.close(),
     notifyFiles: (files) => windows.showCard({ title: 'Created in Files', items: files.map((f) => ({ title: f.title || f.path, subtitle: `${f.type.toUpperCase()} · Files/${f.path}`, path: f.path })) }),
     runAction: (a) => runAction(a),
@@ -266,6 +270,8 @@ function start() {
   on('todos', () => { dirty('messages'); if (windows.view === 'todos') windows.refresh(); });
   on('music', (m) => { panels.nowplaying.mesh.visible = !!m && !state.sleep; dirty('nowplaying'); if (windows.view === 'music') windows.refresh(); });
   on('playlists', () => { if (windows.view === 'music') windows.refresh(); });
+  on('weather', () => { if (windows.view === 'weather') windows.refresh(); });
+  on('calendar', () => { if (windows.view === 'calendar') windows.refresh(); });
   window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); });
   on('xr', () => dirty('passthrough'));
   on('camera', () => dirty('passthrough'));
@@ -380,7 +386,8 @@ function openWindow(id, params = {}) {
 }
 
 function runAction(a) {
-  switch (a.action) {
+  switch (a.action || a.type) {
+    case 'open_view': return windows.open(a.view, a.day ? { day: a.day } : {});
     case 'theme_dark': savePrefs({ theme: 'dark' }); return applyTheme();
     case 'theme_light': savePrefs({ theme: 'light' }); return applyTheme();
     case 'theme_auto': savePrefs({ theme: 'auto' }); return applyTheme();
@@ -858,12 +865,25 @@ function frame(t, xrFrame) {
 
   // sound bars: GPU only; the mic panel's canvas redraws only when its label would change
   micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
+  // system panel: frame rate, memory and network, refreshed once a second
+  sysFrames++; sysTime += dt;
+  if (sysTime >= 1) {
+    const mem = performance.memory, conn = navigator.connection;
+    const xs = renderer.xr.getSession?.();
+    set({ sys: { fps: sysFrames / sysTime, target: xs?.frameRate || (state.xr.active ? 72 : 60),
+      memMB: mem ? mem.usedJSHeapSize / 1048576 : null, memLimitMB: mem ? mem.jsHeapSizeLimit / 1048576 : null,
+      net: conn ? [conn.effectiveType?.toUpperCase(), conn.downlink ? `~${conn.downlink} Mbps` : ''].filter(Boolean).join(' · ') : '',
+      upMin: Math.floor((Date.now() - startedAt) / 60000) } });
+    sysFrames = 0; sysTime = 0;
+    panels.screen.dirty = true;
+  }
   const micKey = `${state.mic.available}|${state.mic.active}|${state.mic.error}|${prefs.micMuted}|${state.sleep}`;
   if (micKey !== lastMicKey) { lastMicKey = micKey; panels.mic.dirty = true; }
   const T = (state.xr.active && THEMES[state.effectiveTheme + 'XR']) || THEMES[state.effectiveTheme];
   if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); Object.values(panels).forEach((p) => { p.dirty = true; }); windows.panel.dirty = true; sphere.setBacking(T.name === 'light' && state.xr.active ? 0.9 : 0); }
   for (const p of Object.values(panels)) if (p.dirty) p.redraw(T);
   if (windows.panel.dirty && windows.view) windows.panel.redraw(T);
+  if (windows.wx.mesh.visible) windows.wx.update(dt, windows.panel.material.opacity);
   renderer.render(scene, camera);
 }
 

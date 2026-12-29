@@ -2,7 +2,6 @@
 import { Panel, text, roundRectPath } from './glass.js';
 import { icon, messageBubble, batteryGlyph } from './icons.js';
 import { state, prefs } from './state.js';
-import { prayerTimes, nextPrayer, PRAYER_ROWS } from './prayer.js';
 import { weatherIcon } from './today.js';
 import { wall, zone } from './time.js';
 
@@ -138,7 +137,7 @@ export function buildDashboard(actions) {
     },
   });
 
-  // ---------------- D. today: AI usage left · weather · Shia prayer times ----------------
+  // ---------------- D. AI usage · temperature · system (frame rate, memory, network) ----------------
   mk('screen', {
     draw(ctx, T, p) {
       const R = 316; // right edge for right-aligned text
@@ -171,37 +170,40 @@ export function buildDashboard(actions) {
         text(ctx, U?.offline ? 'Server not connected' : 'Shows after the first answer', 33, 76, { size: 13.5, color: T.textDim });
       }
 
-      // weather
+      // temperature where you are (the full forecast is in the Weather app)
       const W = state.weather;
+      const wh = p.region('wx-open', 20, 112, p.w - 40, 44, () => actions.openWindow('weather'));
+      if (wh) { roundRectPath(ctx, 20, 112, p.w - 40, 44, 12); ctx.fillStyle = T.hover; ctx.fill(); }
       if (W?.current) {
-        icon(ctx, weatherIcon(W.current.condition), 31, 118, 26, T.text, 1.8);
+        icon(ctx, weatherIcon(W.current.condition), 31, 121, 26, T.text, 1.8);
         let x = 66;
-        x += text(ctx, `${Math.round(W.current.temperature)}°`, x, 140, { size: 21, weight: 600, color: T.text });
-        text(ctx, '  ' + W.current.condition, x, 140, { size: 14, weight: 500, color: T.text, maxWidth: 160 });
+        x += text(ctx, `${Math.round(W.current.temperature)}°`, x, 143, { size: 21, weight: 600, color: T.text });
+        text(ctx, '  ' + W.current.condition, x, 143, { size: 13.5, weight: 500, color: T.text, maxWidth: 140 });
         const d = W.daily?.[0];
-        if (d) text(ctx, `H ${Math.round(d.max)}°  L ${Math.round(d.min)}°`, R, 140, { size: 12, color: T.textDim, align: 'right' });
+        if (d) text(ctx, `H ${Math.round(d.max)}°  L ${Math.round(d.min)}°`, R, 143, { size: 12, color: T.textDim, align: 'right' });
       } else {
-        icon(ctx, 'cloud-sun', 31, 118, 26, T.textFaint, 1.8);
+        icon(ctx, 'cloud-sun', 31, 121, 26, T.textFaint, 1.8);
         const L = state.location;
-        text(ctx, W?.error ? 'Weather unavailable' : !L || L.error ? 'Weather needs your location' : 'Loading weather…', 66, 138, { size: 13.5, color: T.textDim });
+        text(ctx, W?.error ? 'Temperature unavailable' : !L || L.error ? 'Temperature needs your location' : 'Loading temperature…', 66, 141, { size: 13.5, color: T.textDim });
       }
 
-      // Shia (Ja'fari) prayer times for the live location
-      text(ctx, 'PRAYER TIMES', 33, 180, { size: 15.5, weight: 600, color: T.text, spacing: 0.4 });
-      text(ctx, 'Shia · Ja’fari', R, 180, { size: 11.5, weight: 500, color: T.textFaint, align: 'right' });
-      const L = state.location;
-      if (!L || L.error) { text(ctx, 'Needs your location', 33, 210, { size: 13.5, color: T.textDim }); return; }
-      const now = new Date();
-      const t = prayerTimes(L.lat, L.lon, now), nx = nextPrayer(L.lat, L.lon, now);
-      PRAYER_ROWS.forEach(([k, name], i) => {
-        const cx = 33 + (i % 3) * 96, cy = 194 + Math.floor(i / 3) * 46;
-        const isNext = !nx.tomorrow && nx.key === k;
-        if (isNext) { roundRectPath(ctx, cx - 7, cy - 1, 90, 42, 10); ctx.fillStyle = T.active; ctx.fill(); }
-        text(ctx, name, cx, cy + 13, { size: 11.5, weight: 500, color: isNext ? T.text : T.textDim });
-        text(ctx, t[k] ? hm(t[k]) : '—', cx, cy + 33, { size: 15.5, weight: 600, color: T.text });
-      });
-      const mins = Math.max(0, Math.round((nx.time - now) / 60000));
-      text(ctx, `Next: ${nx.name}${nx.tomorrow ? ' (tomorrow)' : ''} in ${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m`, 33, 291, { size: 11, weight: 500, color: T.textFaint });
+      // system: how BYTESTEIN is running on the headset
+      text(ctx, 'SYSTEM', 33, 188, { size: 15.5, weight: 600, color: T.text, spacing: 0.4 });
+      const S = state.sys || {};
+      const row = (y, label, value, ratio, warn) => {
+        text(ctx, label, 33, y, { size: 12.5, color: T.textDim });
+        text(ctx, value, R, y, { size: 13, weight: 600, color: warn ? T.warn : T.text, align: 'right', maxWidth: 190 });
+        if (ratio != null) {
+          roundRectPath(ctx, 33, y + 8, 283, 4, 2); ctx.fillStyle = T.track; ctx.fill();
+          roundRectPath(ctx, 33, y + 8, Math.max(4, 283 * Math.max(0, Math.min(1, ratio))), 4, 2); ctx.fillStyle = warn ? T.warn : T.fill; ctx.fill();
+        }
+      };
+      const target = S.target || 72;
+      row(210, 'Frame rate', S.fps ? `${Math.round(S.fps)} fps` : '…', S.fps ? S.fps / target : 0, S.fps && S.fps < target * 0.8);
+      row(240, 'App memory', S.memMB ? `${Math.round(S.memMB)} MB` : 'Not shown by this browser', S.memMB && S.memLimitMB ? S.memMB / S.memLimitMB : null, S.memMB && S.memLimitMB && S.memMB / S.memLimitMB > 0.8);
+      const net = !navigator.onLine ? 'Offline' : ['Online', S.net].filter(Boolean).join(' · ');
+      row(266, 'Network', net, null, !navigator.onLine);
+      row(290, 'Running for', S.upMin != null ? (S.upMin >= 60 ? `${Math.floor(S.upMin / 60)}h ${S.upMin % 60}m` : `${S.upMin} min`) : '…');
     },
   });
 
