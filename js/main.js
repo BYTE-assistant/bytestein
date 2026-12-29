@@ -60,7 +60,7 @@ async function ensurePaired() {
 /** Headset-only mode: the keys form (2D view, where the Quest keyboard works). Resolves when saved or skipped. */
 function askKeys() {
   const k = localKeys();
-  $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice; $('kYoutube').value = k.youtube || '';
+  $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice;
   $('keysError').textContent = '';
   $('keysSetup').hidden = false;
   return new Promise((resolve) => {
@@ -72,7 +72,7 @@ function askKeys() {
       const gemini = $('kGemini').value.trim();
       if (!gemini) { $('keysError').textContent = 'Add your Gemini key (the brain).'; return; }
       if (gemini && !/^(AIza|AQ\.)/.test(gemini)) { $('keysError').textContent = 'A Gemini key starts with AIza or AQ.'; return; }
-      saveKeys({ gemini, fish, voice, youtube: $('kYoutube').value.trim() });
+      saveKeys({ gemini, fish, voice });
       if (state.caps) set({ caps: await get('/api/capabilities') });
       done();
     };
@@ -278,6 +278,10 @@ function start() {
   on('playlists', () => { if (windows.view === 'music') windows.refresh(); });
   on('weather', () => { if (windows.view === 'weather') windows.refresh(); });
   on('travel', () => { dirty('travel'); applyTravel(); });
+  // a playlist link opened as …/bytestein/#playlist=<link>&name=<name>
+  const fromLink = (delay) => { const added = music.addFromHash(); if (added) setTimeout(() => { assistant.caption(`Playlist “${added}” added. Say “play my ${added} playlist”.`); if (windows.view === 'music') windows.refresh(); }, delay); };
+  fromLink(1500);
+  addEventListener('hashchange', () => fromLink(0));
   on('calendar', () => { if (windows.view === 'calendar') windows.refresh(); });
   window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); });
   on('xr', () => dirty('passthrough'));

@@ -410,14 +410,13 @@ export class Windows {
       kv('Gemini key (brain, hearing, eyes, images)', mask(k.gemini), k.gemini ? T.ok : T.warn);
       kv('Fish Audio key (voice)', mask(k.fish), k.fish ? T.ok : T.textDim);
       kv('Fish Audio voice code', k.voice || 'not set', k.voice ? T.ok : T.textDim);
-      kv('YouTube key (music)', mask(k.youtube), k.youtube ? T.ok : T.textDim);
       y += 6;
       const gp = k.gemini && geminiProblem();
       if (gp && Date.now() - gp.at < 3_600_000) y = this.para(ctx, T, p, `Last Gemini problem: ${gp.message}.`, y, { size: 11.5, color: T.warn });
       pillButton(ctx, T, p, 'kedit', 24, y, 150, 32, 'Edit keys', () => this.h.askKeys(), { size: 12 });
-      pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ gemini: '', fish: '', voice: '', youtube: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
+      pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ gemini: '', fish: '', voice: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
       y += 46;
-      y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Google (Gemini, and YouTube for music) and Fish Audio. Gemini thinks, hears you, sees through the camera and makes pictures; facts are looked up on Wikipedia. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
+      y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Google (Gemini) and Fish Audio. Gemini thinks, hears you, sees through the camera and makes pictures; facts are looked up on Wikipedia. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
     } else if (tab === 'appearance') {
       opt('theme', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']], prefs.theme, (v) => { savePrefs({ theme: v }); this.h.applyTheme(); });
       const a = prefs.autoTheme;
@@ -634,19 +633,37 @@ export class Windows {
   }
 
   // ------------------------------------------------------------ Music
+  /** Add a YouTube playlist: a copied link (Paste link) or typed/pasted in a box (outside mixed reality). */
+  addPlaylist(fromClipboard) {
+    const M = this.h.music, say = (m) => this.h.assistant.caption(m);
+    const name = (ref, suggested) => {
+      const done = (n) => { if (!n) return; M.addPlaylist(n, ref); say(`Added “${n}”. Say “play my ${n} playlist”.`); this.refresh(); };
+      if (this.h.state?.xr?.active || state.xr.active) return done(suggested || `Playlist ${M.playlists().length + 1}`);
+      this.h.promptText('Name this playlist', suggested || '', done);
+    };
+    const got = async (text) => {
+      if (!text) return;
+      const ref = M.parseLink(text);
+      if (!ref) { say('That isn’t a YouTube playlist link. In YouTube, open the playlist, tap Share, then Copy link.'); return; }
+      name(ref, await M.suggestName(ref));
+    };
+    if (fromClipboard) {
+      navigator.clipboard?.readText?.().then(got, () => say('I couldn’t read the copied link. Exit mixed reality and tap Add playlist to paste it there.'));
+      return;
+    }
+    this.h.promptText('Paste a YouTube playlist link', '', got);
+  }
+
   v_music(ctx, T, p) {
     const M = this.h.music, m = state.music;
     let y = 4;
-    if (!localKeys().youtube) {
-      y = this.para(ctx, T, p, 'To play songs, BYTESTEIN needs a free YouTube key: Settings → Keys → Edit keys → YouTube key. Then say “Byte, play Yellow by Coldplay”.', y, { size: 12.5, color: T.warn });
-      if (state.local) { pillButton(ctx, T, p, 'mkey', 24, y, 160, 32, 'Add YouTube key', () => this.h.askKeys(), { size: 12, active: true }); y += 44; }
-    }
     // now playing
     roundRectPath(ctx, 14, y, p.w - 28, 92, 18); ctx.fillStyle = T.hover; ctx.fill();
     icon(ctx, 'music', 30, y + 16, 26, T.text, 1.8);
     if (m) {
       text(ctx, m.title, 70, y + 30, { size: 15, weight: 600, color: T.text, maxWidth: p.w - 100 });
-      text(ctx, (m.mode === 'loading' ? 'Finding it… · ' : m.mode === 'paused' ? 'Paused · ' : '') + (m.channel || '') + (m.playlist ? ` · ${m.playlist}` : ''), 70, y + 50, { size: 12, color: T.textDim, maxWidth: p.w - 100 });
+      const where = m.count > 1 ? `Song ${m.index + 1} of ${m.count}` : '';
+      text(ctx, [m.mode === 'loading' ? 'Starting…' : m.mode === 'paused' ? 'Paused' : '', m.channel, m.playlist, where].filter(Boolean).join(' · '), 70, y + 50, { size: 12, color: T.textDim, maxWidth: p.w - 100 });
     } else text(ctx, 'Nothing playing', 70, y + 38, { size: 15, weight: 600, color: T.textDim });
     const cb = (id, x, name, fn, big) => {
       const r = big ? 20 : 16, cy = y + 74;
@@ -664,29 +681,25 @@ export class Windows {
       cb('mvup', p.w - 44, 'volume-2', () => M.changeVolume(15));
     }
     y += 104;
-    // up next
-    if (m && m.count > 1) {
-      text(ctx, 'UP NEXT', 26, y + 12, { size: 11.5, weight: 600, color: T.textDim, spacing: 0.4 });
-      y += 20;
-      m.queue.slice(m.index + 1, m.index + 4).forEach((t, k) => {
-        const i = m.index + 1 + k;
-        y = this.row(ctx, T, p, 'mq' + i, y, { iconName: 'music', title: t, h: 34, onClick: () => M.jump(i).catch(() => {}) });
-      });
-      y += 6;
-    }
-    // playlists
-    const pls = M.playlists();
+    // your playlists
     text(ctx, 'MY PLAYLISTS', 26, y + 12, { size: 11.5, weight: 600, color: T.textDim, spacing: 0.4 });
-    y += 20;
-    if (!pls.length) y = this.para(ctx, T, p, 'None yet. Say “Byte, make me a playlist of chill Arabic songs”.', y, { size: 12 });
-    pls.slice(0, 6).forEach((pl) => {
-      y = this.row(ctx, T, p, 'pl-' + pl.name, y, { iconName: 'list-music', title: pl.name, subtitle: `${pl.songs.length} songs`, h: 42,
-        onClick: () => M.playSongs(pl.songs, pl.name).catch((e) => this.h.assistant.caption(e.message)) });
-      const dh = p.region('pld-' + pl.name, p.w - 58, y - 40, 32, 32, () => this.h.confirmLocal(`Delete the playlist “${pl.name}”?`, () => M.removePlaylist(pl.name)));
+    y += 22;
+    const bw = (p.w - 48 - 10) / 2;
+    pillButton(ctx, T, p, 'pladd', 24, y, bw, 34, '+ Add playlist', () => this.addPlaylist(false), { active: true, size: 13 });
+    pillButton(ctx, T, p, 'plpaste', 34 + bw, y, bw, 34, 'Paste link', () => this.addPlaylist(true), { size: 13 });
+    y += 46;
+    const pls = M.playlists();
+    if (!pls.length) y = this.para(ctx, T, p, 'No playlists yet. In YouTube or YouTube Music, open a playlist, tap Share → Copy link, then tap Paste link here (or Add playlist outside mixed reality). The playlist must be Public or Unlisted.', y, { size: 12 });
+    pls.slice(0, 7).forEach((pl) => {
+      y = this.row(ctx, T, p, 'pl-' + pl.name, y, { iconName: 'list-music', title: pl.name, subtitle: pl.list ? 'YouTube playlist' : 'YouTube video', h: 42,
+        onClick: () => M.playPlaylist(pl).catch((e) => this.h.assistant.caption(e.message)) });
+      const sh = p.region('pls-' + pl.name, p.w - 96, y - 40, 32, 32, () => M.playPlaylist(pl, { shuffle: true }).catch((e) => this.h.assistant.caption(e.message)));
+      icon(ctx, 'shuffle', p.w - 90, y - 33, 20, sh ? T.text : T.textFaint, 1.7);
+      const dh = p.region('pld-' + pl.name, p.w - 58, y - 40, 32, 32, () => this.h.confirmLocal(`Remove the playlist “${pl.name}”?`, () => M.removePlaylist(pl.name)));
       icon(ctx, 'trash-2', p.w - 52, y - 33, 20, dh ? T.bad : T.textFaint, 1.7);
     });
     y += 4;
-    return this.para(ctx, T, p, 'By voice: “play …”, “pause”, “next”, “louder”, “make me a playlist of …”, “play my … playlist”. While music plays, start with “Byte”. Songs come from YouTube.', y, { size: 11.5 });
+    return this.para(ctx, T, p, 'By voice: “play my gym playlist”, “shuffle my music”, “pause”, “next”, “louder”, “what song is this?”. While music plays, start with “Byte”. No YouTube key needed.', y, { size: 11.5 });
   }
 
   // ------------------------------------------------------------ Today's to-do list
