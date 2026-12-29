@@ -96,12 +96,17 @@ export function buildHeadset(renderer) {
   const isDom = typeof document !== 'undefined';
   const grainMap = isDom ? grain() : null, weaveMap = isDom ? weave() : null;
   // off-white matte plastic with a light clearcoat, like the real shell (pure white looks like a cartoon)
-  const white = new THREE.MeshPhysicalMaterial({ color: 0xcfd1d4, roughness: 0.5, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.28,
+  const white = new THREE.MeshPhysicalMaterial({ color: 0xcbccce, roughness: 0.5, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.28,
     bumpMap: grainMap, bumpScale: 0.15, envMap, envMapIntensity: 1.0 });
   // dark knit face cushion and light-grey knit strap, with a soft fabric sheen
   const fabric = new THREE.MeshPhysicalMaterial({ color: 0x3a3c40, roughness: 0.95, sheen: 0.6, sheenColor: new THREE.Color(0x9a9da3), sheenRoughness: 0.8,
     bumpMap: weaveMap, bumpScale: 0.6, envMap, envMapIntensity: 0.45 });
-  const strapMat = new THREE.MeshPhysicalMaterial({ color: 0xb4b7bc, roughness: 0.9, sheen: 0.5, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.7,
+  // light-grey front plate inside the white rim (as in the photo)
+  const plateMat = new THREE.MeshPhysicalMaterial({ color: 0xa4a6aa, roughness: 0.42, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.3,
+    bumpMap: grainMap, bumpScale: 0.08, envMap, envMapIntensity: 1.0 });
+  // wide white straps (top strap and side straps), soft matte
+  const bandMat = new THREE.MeshPhysicalMaterial({ color: 0xd2d3d5, roughness: 0.62, clearcoat: 0.2, side: THREE.DoubleSide, envMap, envMapIntensity: 0.9 });
+  const strapMat = new THREE.MeshPhysicalMaterial({ color: 0x9fa2a7, roughness: 0.9, sheen: 0.5, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.7,
     bumpMap: weaveMap, bumpScale: 0.5, side: THREE.DoubleSide, envMap, envMapIntensity: 0.5 });
   const gap = new THREE.MeshStandardMaterial({ color: 0x141517, roughness: 0.7, envMap, envMapIntensity: 0.3 });
 
@@ -119,10 +124,26 @@ export function buildHeadset(renderer) {
     const a = t * Math.PI * 2, d = 1 + Math.sin(a) ** 2;
     return out.set((0.11 * Math.cos(a)) / d, (0.11 * Math.sin(a) * Math.cos(a)) / d * 1.25, 0);
   };
-  const logoMat = new THREE.MeshPhysicalMaterial({ color: 0x5d6068, roughness: 0.3, metalness: 0.2, clearcoat: 1, envMap, envMapIntensity: 1.2 });
-  const logoMesh = new THREE.Mesh(new THREE.TubeGeometry(lem, 160, 0.013, 12, true), logoMat);
-  logoMesh.position.set(0, 0.0, frontZ(0) + 0.006);
+  // the front plate: a slightly darker grey panel set inside the white rim
+  const plateGeo = new THREE.ExtrudeGeometry(roundedRect(W - 0.1, H - 0.1, 0.17), { depth: 0.012, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.012, bevelSegments: 6, curveSegments: 36 });
+  curve(plateGeo, BEND, 0.18);
+  const plate = new THREE.Mesh(plateGeo, plateMat);
+  plate.position.set(0, -0.005, frontZ(0) - 0.012);
+  g.add(plate);
+  const plateZ = frontZ(0) + 0.008;
+  // white infinity logo, softly lit like the photo
+  const logoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.35, envMap, envMapIntensity: 0.6 });
+  const logoMesh = new THREE.Mesh(new THREE.TubeGeometry(lem, 160, 0.015, 12, true), logoMat);
+  logoMesh.scale.setScalar(1.12);
+  logoMesh.position.set(0, -0.005, plateZ + 0.004);
   g.add(logoMesh);
+  // two small sensors near the top of the front
+  const dotMat = new THREE.MeshStandardMaterial({ color: 0x55585e, roughness: 0.4, envMap, envMapIntensity: 0.4 });
+  for (const x of [-0.035, 0.035]) {
+    const d = new THREE.Mesh(new THREE.CircleGeometry(0.011, 20), dotMat);
+    d.position.set(x, H / 2 - 0.035, frontZ(x) + 0.012);
+    g.add(d);
+  }
 
   // --- face cushion (light grey fabric) behind the shell
   const faceGeo = new THREE.ExtrudeGeometry(roundedRect(0.9, 0.46, 0.19), { depth: 0.1, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.025, bevelSegments: 6, curveSegments: 24 });
@@ -143,14 +164,17 @@ export function buildHeadset(renderer) {
 
   // --- white side arms running back from the visor
   for (const s of [-1, 1]) {
-    const arm = new THREE.Mesh(new RoundedBoxGeometry(0.055, 0.13, 0.56, 4, 0.026), white);
-    arm.position.set(s * 0.5, 0.0, -0.5);
+    const arm = new THREE.Mesh(new RoundedBoxGeometry(0.045, 0.17, 0.6, 4, 0.022), bandMat); // wide flat side strap
+    arm.position.set(s * 0.5, 0.0, -0.52);
     arm.rotation.y = s * 0.06;
     g.add(arm);
-    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 24), gap); // dark hinge where arm meets strap
-    hinge.rotation.z = Math.PI / 2;
-    hinge.position.set(s * 0.52, 0.0, -0.78);
-    g.add(hinge);
+    const block = new THREE.Mesh(new RoundedBoxGeometry(0.095, 0.24, 0.46, 6, 0.06), white); // the strap block on the side
+    block.position.set(s * 0.525, 0.0, -0.42);
+    block.rotation.y = s * 0.06;
+    g.add(block);
+    const mark = new THREE.Mesh(new RoundedBoxGeometry(0.01, 0.06, 0.05, 2, 0.004), plateMat); // small button on the block
+    mark.position.set(s * 0.575, 0.0, -0.32);
+    g.add(mark);
   }
 
   // --- white halo strap around the back of the head
@@ -159,17 +183,17 @@ export function buildHeadset(renderer) {
   strap.position.set(0, 0.0, -0.97);
   g.add(strap);
   // --- top strap arching from the visor over the head to the halo
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.15, 64, 1, true, 0, Math.PI), strapMat);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.24, 72, 1, true, 0, Math.PI), bandMat);
   top.rotation.z = Math.PI / 2; // axis along x: the band arches in the y-z plane
-  top.scale.set(0.38, 1, 0.52);
-  top.position.set(0, 0.12, -0.5);
+  top.scale.set(0.58, 1, 0.5);
+  top.position.set(0, 0.1, -0.5);
   g.add(top);
 
   g.position.z = 0.45; // pivot near the visor so it floats nicely
   g.scale.setScalar(0.92);
   const body = new THREE.Group();
   root.remove(g); body.add(g); root.add(body);
-  body.rotation.set(0.2, 0, 0.03);
+  body.rotation.set(0.12, 0, 0.03);
   root.rotation.set(0, -0.75, 0);
 
   // soft shadow on an imaginary surface below, so it sits in the room instead of looking pasted on

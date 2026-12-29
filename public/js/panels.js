@@ -12,14 +12,14 @@ export const LAYOUT = {
   mic: { x: 37, y: 25, w: 303, h: 128, r: 60 },
   passthrough: { x: 917, y: 30, w: 308, h: 112, r: 56 },
   screen: { x: 42, y: 178, w: 341, h: 302, r: 24 },
-  location: { x: 872, y: 153, w: 346, h: 252, r: 24 },
+  location: { x: 872, y: 178, w: 346, h: 252, r: 24 }, // top lined up with the AI usage panel
   messages: { x: 35, y: 515, w: 320, h: 117, r: 30 },
   nav: { x: 409, y: 537, w: 442, h: 85, r: 42 }, // centred on x = 630, like the title, clock and sphere
   battery: { x: 1078, y: 506, w: 150, h: 131, r: 22 },
   caption: { x: 380, y: 452, w: 500, h: 78 },
   sphere: { cx: 630, cy: 320, r: 122 },
   headset: { cx: 968, cy: 532, w: 160 },
-  globe: { cx: 1115, cy: 345, r: 110 },
+  globe: { cx: 1115, cy: 370, r: 110 },
   window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
 };
 
