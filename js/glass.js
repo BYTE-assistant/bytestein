@@ -34,6 +34,13 @@ export const THEMES = {
 
 };
 
+// In the headset the same look, tuned to read clearly over a real (often bright) room without glare: the smoky glass
+// is a little denser behind the text, the text slightly crisper. Same colours, shapes and layout.
+THEMES.lightXR = { ...THEMES.light, glassA: 'rgba(118,114,110,0.50)', glassB: 'rgba(62,58,55,0.46)', sheen: 'rgba(255,255,255,0.20)',
+  textDim: 'rgba(255,255,255,0.93)', textFaint: 'rgba(255,255,255,0.76)', textShadow: 'rgba(0,0,0,0.5)', stroke: 'rgba(255,255,255,0.86)' };
+THEMES.darkXR = { ...THEMES.dark, glassA: 'rgba(96,96,104,0.50)', glassB: 'rgba(40,40,46,0.56)',
+  textDim: 'rgba(255,255,255,0.84)', textFaint: 'rgba(255,255,255,0.62)' };
+
 /** World-space placement for a design-space rectangle on a sphere of radius R around the eye. */
 export function placement(cx, cy, R, uiScale = 1) {
   const F = FOCAL / uiScale; // larger scale = everything subtends a larger angle
