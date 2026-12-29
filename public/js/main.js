@@ -20,6 +20,7 @@ import * as voiceLock from './voicelock.js';
 import * as todos from './todos.js';
 import * as music from './music.js';
 import * as calendar from './calendar.js';
+import { PhotoSphere, findViews } from './travel.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -82,6 +83,7 @@ window.addEventListener('bytestein:unauthorized', () => { if ($('pairing').hidde
 
 // ------------------------------------------------------------------ scene
 let sysFrames = 0, sysTime = 0; const startedAt = Date.now();
+let travelSphere;
 let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
@@ -190,11 +192,14 @@ function start() {
   sun.position.set(-1, 2, 2);
   scene.add(sun);
 
+  travelSphere = new PhotoSphere(renderer);
+  scene.add(travelSphere.mesh);
   dash = new THREE.Group();
   dash.rotation.order = 'YXZ'; // yaw, then pitch: the dashboard tilts with your head without rolling
   scene.add(dash);
 
   const actions = {
+    travel: (cmd, place) => travel(cmd, place),
     toggleMic: () => toggleMic(),
     togglePassthrough: () => (state.xr.active ? renderer.xr.getSession()?.end() : enterXR()),
     openWindow: (id, params) => openWindow(id, params),
@@ -235,6 +240,7 @@ function start() {
   dash.add(windows.panel.mesh);
   assistant = new Assistant({ voice, ui: {
     showCard: (c) => windows.showCard(c),
+    travel: (cmd, place) => travel(cmd, place),
     // by voice a window always opens (or stays open); only the nav buttons toggle
     openWindow: (id, params = {}) => (windows.view === id ? windows.open(id, { ...windows.params, ...params }) : openWindow(id, params)),
     closeWindow: () => windows.close(),
@@ -271,6 +277,7 @@ function start() {
   on('music', (m) => { panels.nowplaying.mesh.visible = !!m && !state.sleep; dirty('nowplaying'); if (windows.view === 'music') windows.refresh(); });
   on('playlists', () => { if (windows.view === 'music') windows.refresh(); });
   on('weather', () => { if (windows.view === 'weather') windows.refresh(); });
+  on('travel', () => { dirty('travel'); applyTravel(); });
   on('calendar', () => { if (windows.view === 'calendar') windows.refresh(); });
   window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); });
   on('xr', () => dirty('passthrough'));
@@ -374,11 +381,70 @@ function applyTheme() {
   globe.group.visible = !state.sleep;
   headset.visible = !state.sleep;
   panels.nowplaying.mesh.visible = !!state.music && !state.sleep;
+  applyTravel();
   if (changed) console.info('theme', t);
+}
+
+// ------------------------------------------------------------------ immersive places
+/** While you're in a 360° place only the travel bar and BYTESTEIN's caption stay; everything comes back after. */
+function applyTravel() {
+  const t = !!state.travel;
+  for (const [id, p] of Object.entries(panels)) {
+    if (id === 'travel') p.mesh.visible = t;
+    else if (id === 'caption') continue;
+    else if (id === 'nowplaying') p.mesh.visible = !!state.music && !state.sleep && !t;
+    else p.mesh.visible = !t;
+  }
+  sphere.group.visible = !t;
+  globe.group.visible = !t && !state.sleep;
+  headset.visible = !t && !state.sleep;
+}
+
+/** The way you're facing, so a new place opens with its main view in front of you. */
+function headYaw() {
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  const d = cam.getWorldDirection(_fw);
+  return Math.atan2(-d.x, -d.z);
+}
+
+async function showView(i) {
+  const t = state.travel;
+  set({ travel: { ...t, index: i, mode: 'loading' } });
+  for (let k = 0; k < t.items.length; k++) {
+    const j = (i + k) % t.items.length;
+    try {
+      const ok = await travelSphere.show(t.items[j].url, headYaw());
+      if (!ok || !state.travel) return { ok: false, error: 'cancelled' };
+      set({ travel: { ...state.travel, index: j, mode: 'here' } });
+      return { ok: true, item: t.items[j], count: t.items.length };
+    } catch { /* that photo didn't load: try the next one */ }
+  }
+  set({ travel: null }); travelSphere.hide();
+  return { ok: false, error: 'load' };
+}
+
+async function travel(cmd, place) {
+  if (cmd === 'home') { const was = !!state.travel; set({ travel: null }); travelSphere.hide(); return { ok: was }; }
+  if (cmd === 'next') {
+    const t = state.travel;
+    if (!t?.items?.length) return { ok: false, error: 'none' };
+    if (t.items.length < 2) return { ok: false, error: 'only' };
+    return showView((t.index + 1) % t.items.length);
+  }
+  windows.close();
+  set({ travel: { place, items: [], index: 0, mode: 'loading' } });
+  let items;
+  try { items = await findViews(place, { width: Math.min(4096, renderer.capabilities.maxTextureSize) }); }
+  catch (e) { if (state.travel?.place === place) set({ travel: null }); return { ok: false, error: e.message }; }
+  if (state.travel?.place !== place) return { ok: false, error: 'cancelled' };
+  if (!items.length) { set({ travel: null }); return { ok: false, error: 'none' }; }
+  set({ travel: { ...state.travel, items } });
+  return showView(0);
 }
 
 // ------------------------------------------------------------------ windows / actions
 function openWindow(id, params = {}) {
+  if (state.travel && id !== 'card') travel('home'); // a window brings you back to the dashboard first
   if (state.sleep && id !== 'briefing') assistant.wake(false);
   if (id === 'settings' && params.tab) windows.open('settings', { tab: params.tab });
   else if (windows.view === id && !Object.keys(params).length && id !== 'card') windows.close();
@@ -387,6 +453,7 @@ function openWindow(id, params = {}) {
 
 function runAction(a) {
   switch (a.action || a.type) {
+    case 'travel': return assistant.travelTo(a.place, { speak: false });
     case 'open_view': return windows.open(a.view, a.day ? { day: a.day } : {});
     case 'theme_dark': savePrefs({ theme: 'dark' }); return applyTheme();
     case 'theme_light': savePrefs({ theme: 'light' }); return applyTheme();
@@ -864,6 +931,7 @@ function frame(t, xrFrame) {
   globe.update(dt, time);
 
   // sound bars: GPU only; the mic panel's canvas redraws only when its label would change
+  if (travelSphere.mesh.visible) travelSphere.update(dt, viewCam.getWorldPosition(_eye));
   micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
   // system panel: frame rate, memory and network, refreshed once a second
   sysFrames++; sysTime += dt;

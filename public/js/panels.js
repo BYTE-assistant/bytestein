@@ -17,6 +17,7 @@ export const LAYOUT = {
   battery: { x: 872, y: 466, w: 356, h: 171, r: 24 }, // wide enough to hold the floating headset on its left
   caption: { x: 380, y: 452, w: 500, h: 78 },
   nowplaying: { x: 450, y: 632, w: 360, h: 50, r: 25 }, // under the nav bar, only while music is on
+  travel: { x: 370, y: 556, w: 520, h: 86, r: 43 }, // only while you're in a 360° place
   sphere: { cx: 630, cy: 320, r: 122 },
   headset: { cx: 968, cy: 538, w: 140 },
   globe: { cx: 1115, cy: 370, r: 110 },
@@ -324,6 +325,32 @@ export function buildDashboard(actions) {
       };
       btn('np-play', p.w - 92, m.mode === 'paused' ? 'play' : 'pause', () => actions.music('toggle'));
       btn('np-next', p.w - 52, 'skip-forward', () => actions.music('next'));
+    },
+  });
+
+  // ---------------- immersive place: where you are, the photo's credit, next view, back home ----------------
+  mk('travel', {
+    draw(ctx, T, p) {
+      const t = state.travel;
+      if (!t) return;
+      const it = t.items?.[t.index];
+      icon(ctx, 'map-pin', 26, 18, 22, T.text, 1.8);
+      if (t.mode === 'loading') {
+        text(ctx, `Taking you to ${t.place}…`, 58, 36, { size: 16, weight: 600, color: T.text, maxWidth: p.w - 230 });
+        text(ctx, 'Finding a real 360° photo', 58, 58, { size: 11.5, color: T.textDim });
+      } else if (it) {
+        text(ctx, it.name, 58, 34, { size: 16, weight: 600, color: T.text, maxWidth: p.w - 230 });
+        text(ctx, `${t.place} · view ${t.index + 1} of ${t.items.length}`, 58, 54, { size: 11.5, color: T.textDim, maxWidth: p.w - 230 });
+        text(ctx, `Photo: ${it.artist} · ${it.license} · Wikimedia Commons`, 58, 72, { size: 10, color: T.textFaint, maxWidth: p.w - 230 });
+      }
+      const btn = (id, x, w, name, label, fn) => {
+        const hov = p.region(id, x, 16, w, 54, fn);
+        roundRectPath(ctx, x, 16, w, 54, 27); ctx.fillStyle = hov ? T.active : T.hover; ctx.fill();
+        icon(ctx, name, x + w / 2 - 10, 22, 20, T.text, 1.9);
+        text(ctx, label, x + w / 2, 60, { size: 10.5, weight: 600, color: T.text, align: 'center' });
+      };
+      if (t.items?.length > 1) btn('tr-next', p.w - 162, 70, 'skip-forward', 'Next view', () => actions.travel('next'));
+      btn('tr-home', p.w - 84, 70, 'house', 'Home', () => actions.travel('home'));
     },
   });
 
