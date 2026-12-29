@@ -20,7 +20,7 @@ export const LAYOUT = {
   nowplaying: { x: 450, y: 632, w: 360, h: 50, r: 25 }, // under the nav bar, only while music is on
   travel: { x: 370, y: 556, w: 520, h: 86, r: 43 }, // only while you're in a 360° place
   sphere: { cx: 630, cy: 320, r: 122 },
-  headset: { cx: 968, cy: 538, w: 140 },
+  headset: { cx: 957, cy: 526, w: 132 },
   globe: { cx: 1140, cy: 254, r: 50 }, // top-right of the Location panel, with the sun and moon's circle (1.3 r) inside it
   window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
 };
