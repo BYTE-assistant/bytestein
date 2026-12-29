@@ -3,6 +3,7 @@
 // user typed into Settings, and keeps memory, reminders, the conversation and created files in this browser's storage.
 // The keys are stored only in this headset's browser (localStorage). They are sent only to Google and Fish Audio.
 import BRAIN from './brain-data.js';
+import * as calendar from './calendar.js';
 import { makeFile } from './office-local.js';
 
 const FISH = 'https://api.fish.audio/v1/tts';
@@ -111,7 +112,29 @@ async function store(mode, fn) {
 const MIME = { pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', txt: 'text/plain' };
 const info = (f) => ({ path: f.path, name: f.path.split('/').pop(), dir: !!f.dir, size: f.size || 0, modified: f.modified, type: f.dir ? 'folder' : f.path.split('.').pop().toLowerCase(), mime: f.mime || '' });
-async function allFiles() { return (await store('readonly', (s) => s.getAll())) || []; }
+export const FOLDERS = ['Photos', 'Presentations', 'Documents', 'Spreadsheets']; // where BYTESTEIN puts what it makes
+let foldersReady = null;
+/** Make sure the four folders exist, and move pictures from the old "Images" folder into "Photos" (once). */
+function ensureFolders() {
+  foldersReady ||= (async () => {
+    const all = (await store('readonly', (s) => s.getAll())) || [];
+    const have = new Set(all.map((f) => f.path));
+    for (const f of all) if (f.path.startsWith('Images/')) {
+      const np = 'Photos/' + f.path.slice(7);
+      if (!have.has(np)) await store('readwrite', (s) => s.put({ ...f, path: np }));
+      await store('readwrite', (s) => s.delete(f.path));
+    }
+    for (const d of FOLDERS) if (!have.has(d + '/.folder')) await store('readwrite', (s) => s.put({ path: d + '/.folder', blob: new Blob([]), size: 0, modified: nowIso() }));
+  })();
+  return foldersReady;
+}
+async function allFiles() { await ensureFolders(); return (await store('readonly', (s) => s.getAll())) || []; }
+/** The newest file BYTESTEIN saved in a folder ("open the presentation you made"). */
+export async function latestIn(folder) {
+  const fs = (await allFiles()).filter((f) => f.path.startsWith(folder + '/') && !f.path.split('/').pop().startsWith('.'));
+  fs.sort((a, b) => String(b.modified).localeCompare(String(a.modified)));
+  return fs[0] ? info(fs[0]) : null;
+}
 async function listDir(folder = '') {
   const pre = folder ? folder.replace(/\/$/, '') + '/' : '';
   const items = new Map();
@@ -202,7 +225,21 @@ const WEB_TOOL = { type: 'function', function: { name: 'web_search', description
 const IMAGE_TOOL = { type: 'function', function: { name: 'make_image', description: 'Create a picture (art, illustration, logo idea, wallpaper, photo-style image) from a description, with Gemini. The image is saved in Files and shown to the user.',
   parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'A detailed description of the image: subject, style, colours, composition' }, title: { type: 'string', description: 'A short file name' } }, required: ['prompt'] } } };
 
-/** Gemini draws a picture; it is saved in Files/Images. */
+// The headset's own calendar (calendar.js): Gemini turns "dentist next Tuesday at 4" into an event.
+const CAL_TOOLS = [
+  { type: 'function', function: { name: 'add_event', description: "Add an event to the user's calendar on this headset. Work out the date from today's date in the device context; give start (and end, if known) as local ISO-8601 with the time-zone offset, e.g. 2026-12-30T16:00:00+02:00. If an appointment has no time, ask for it; birthdays and holidays are all_day. BYTESTEIN reminds the user before it (remind_minutes, default 15) and when it starts.",
+    parameters: { type: 'object', properties: { title: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, all_day: { type: 'boolean' }, location: { type: 'string' }, remind_minutes: { type: 'number' }, notes: { type: 'string' } }, required: ['title', 'start'] } } },
+  { type: 'function', function: { name: 'list_events', description: "List events in the user's calendar between two ISO dates (e.g. today, this week).",
+    parameters: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] } } },
+  { type: 'function', function: { name: 'update_event', description: 'Change an event (find its id with list_events first). Only the fields given change.',
+    parameters: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, location: { type: 'string' }, remind_minutes: { type: 'number' } }, required: ['id'] } } },
+  { type: 'function', function: { name: 'delete_event', description: 'Delete an event (find its id with list_events first). Confirm with the user first unless they clearly asked to delete it.',
+    parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } } },
+];
+const fmtEvent = (e) => ({ id: e.id, title: e.title, start: e.start, end: e.end, all_day: e.allDay, location: e.location || undefined, remind_minutes: e.remind,
+  when: e.allDay ? new Date(e.start).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : new Date(e.start).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) });
+
+/** Gemini draws a picture; it is saved in Files/Photos. */
 async function makeImage(a, ctx) {
   const k = keys();
   const g = await gemini(`/models/${k.imageModel}:generateContent`, { contents: [{ role: 'user', parts: [{ text: String(a.prompt || '') }] }],
@@ -216,7 +253,7 @@ async function makeImage(a, ctx) {
   const d = part.inlineData || part.inline_data, mime = d.mimeType || d.mime_type || 'image/png', ext = mime.includes('jpeg') ? 'jpg' : 'png';
   const blob = new Blob([Uint8Array.from(atob(d.data), (ch) => ch.charCodeAt(0))], { type: mime });
   const title = String(a.title || a.prompt || 'Image').slice(0, 60);
-  const path = await uniquePath('Images', title, ext);
+  const path = await uniquePath('Photos', title, ext);
   await putFile(path, blob, { title, outline: String(a.prompt || '') });
   const res = { path, type: ext, title };
   ctx.files.push(res);
@@ -255,7 +292,7 @@ async function geocode(name) {
 // ------------------------------------------------------------------ the brain (same rules and tools as the server's)
 const HEADSET_NOTES = `
 # Headset-only mode
-- You are running entirely on the user's headset, with no BYTESTEIN server. Email, calendars, tasks, Canva and PDF files are not available in this mode: if the user asks for them, say in one sentence that they need the BYTESTEIN server on a computer, then offer what you can do.
+- You are running entirely on the user's headset, with no BYTESTEIN server. The headset has its own calendar: use add_event, list_events, update_event and delete_event for appointments and schedules (not set_reminder, which is for simple reminders). Email, Google/Outlook calendars, Canva and PDF files are not available in this mode: if the user asks for them, say in one sentence that they need the BYTESTEIN server on a computer, then offer what you can do.
 - Word, PowerPoint and Excel files are created on the headset and saved in Files.
 - Your own knowledge stops around early 2025, and today's date is in the device context. Before answering anything about events, seasons, results, records, people's current roles, prices or anything that may have changed since then, call web_search (Wikipedia) first and answer from it. Never claim something hasn't happened yet just because you don't know about it. You cannot open a specific web page yourself here; for breaking news, say Wikipedia may not have it yet.
 - You can make pictures with make_image; you can see through the headset camera when the user asks what is in front of them.`;
@@ -300,6 +337,10 @@ async function runTool(name, a, ctx) {
   switch (name) {
     case 'web_search': return webSearch(String(a.query || ''), ctx);
     case 'make_image': return makeImage(a, ctx);
+    case 'add_event': { const e = calendar.add({ title: a.title, start: a.start, end: a.end, allDay: a.all_day, location: a.location, remind: a.remind_minutes ?? 15, notes: a.notes }); ctx.actions.push({ type: 'open_view', view: 'calendar', day: e.start }); return { added: fmtEvent(e) }; }
+    case 'list_events': return { events: calendar.between(a.from, a.to).map(fmtEvent) };
+    case 'update_event': return { updated: fmtEvent(calendar.update(a.id, { ...a, remind: a.remind_minutes })) };
+    case 'delete_event': return { deleted: calendar.remove(a.id) };
     case 'ui_action': ctx.actions.push(a); return { done: true };
     case 'show_card': ctx.cards.push(a); return { shown: true };
     case 'remember': return memory.add(a.text, a.category);
@@ -353,7 +394,7 @@ async function chat({ text, device = {}, image }, extra = '') {
   }
   const base = c.messages.length;
   c.messages.push({ role: 'user', content: contextBlock(device) + (extra ? '\n' + extra : '') + '\n\n' + text });
-  const tools = [WEB_TOOL, IMAGE_TOOL, ...pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly)];
+  const tools = [WEB_TOOL, IMAGE_TOOL, ...CAL_TOOLS, ...pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly)];
   const k = keys();
   let reply = '', tries = 0;
   const fail = (msg) => { c.messages.length = base; conv.set(c); return turnResult(msg, ctx); };
@@ -420,7 +461,9 @@ async function look(text, image, ctx, c) {
 
 async function morning({ device = {} }) {
   const L = device.location || {};
-  const data = { localTime: device.localTime || new Date().toLocaleString(), timeZone: device.timeZone, notConnected: ['calendar', 'email', 'tasks'], unavailable: [] };
+  const data = { localTime: device.localTime || new Date().toLocaleString(), timeZone: device.timeZone, notConnected: ['email', 'tasks'], unavailable: [] };
+  const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  data.events = calendar.between(t0, new Date(t0.getTime() + 864e5)).map(fmtEvent);
   if (L.lat != null) { try { data.weather = await Promise.race([weather(L.lat, L.lon), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]); } catch { data.unavailable.push('weather'); } } else data.notConnected.push('location (for weather)');
   data.reminders = reminders.all().filter((r) => new Date(r.due) < new Date(Date.now() + 864e5));
   data.battery = device.battery;
@@ -432,6 +475,10 @@ async function morning({ device = {} }) {
     const d = wx.daily?.[0];
     if (d) parts.push(`Today will reach ${Math.round(d.max)}, with a ${d.precipProbability} percent chance of rain.`);
   } else parts.push("I couldn't reach the weather service just now.");
+  if (data.events.length) {
+    const at = (e) => (e.all_day ? '' : ` at ${new Date(e.start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`);
+    parts.push(`You have ${data.events.length === 1 ? 'one event' : data.events.length + ' events'} today: ${data.events.map((e) => e.title + at(e)).join(', ')}.`);
+  } else parts.push('Your calendar is clear today.');
   for (const r of data.reminders) parts.push(`Reminder: ${r.text}.`);
   const b = data.battery || {};
   if (b.level != null && b.level < 0.2 && !b.charging) parts.push(`Your battery is low, at ${Math.round(b.level * 100)} percent.`);
