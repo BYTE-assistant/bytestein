@@ -206,7 +206,7 @@ function start() {
   dash.add(sphere.group);
   globe = new Globe();
   dash.add(globe.group);
-  headset = buildHeadset(renderer);
+  headset = buildHeadset();
   dash.add(headset);
 
   voice = new Voice({ onUtterance: (t, e) => assistant.onUtterance(t, e), onBargeIn: () => assistant.onBargeIn() });
@@ -833,7 +833,7 @@ function frame(t, xrFrame) {
   // headset float
   if (headset.userData.base) {
     headset.position.y = headset.userData.base.y + Math.sin(time * 0.9) * 0.008;
-    headset.rotation.y = -0.8 + time * 0.3; // turns all the way round, about once every 21 seconds
+    headset.rotation.z = Math.sin(time * 0.6) * 0.02; // gentle sway; it's a photo, so it faces you
   }
 
   // window open: sphere recedes
