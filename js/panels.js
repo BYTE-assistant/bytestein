@@ -1,5 +1,5 @@
 // The dashboard panels, positioned exactly as in the reference image (coordinates in reference px).
-import { Panel, text, roundRectPath } from './glass.js';
+import { Panel, text, roundRectPath, wrap } from './glass.js';
 import { icon, messageBubble, batteryGlyph } from './icons.js';
 import { state, prefs } from './state.js';
 import { weatherIcon } from './today.js';
@@ -21,7 +21,7 @@ export const LAYOUT = {
   travel: { x: 370, y: 556, w: 520, h: 86, r: 43 }, // only while you're in a 360° place
   sphere: { cx: 630, cy: 320, r: 122 },
   headset: { cx: 968, cy: 538, w: 140 },
-  globe: { cx: 1118, cy: 322, r: 72 }, // with the sun and moon's circle (1.3 r) inside the panel
+  globe: { cx: 1140, cy: 254, r: 50 }, // top-right of the Location panel, with the sun and moon's circle (1.3 r) inside it
   window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
 };
 
@@ -212,41 +212,60 @@ export function buildDashboard(actions) {
   // ---------------- E. location (globe is a real 3D mesh layered on top) ----------------
   mk('location', {
     draw(ctx, T, p) {
-      p.region('loc', 0, 0, p.w, 110, () => actions.openWindow('settings', { tab: 'privacy' }));
-      text(ctx, 'LOCATION', 21, 51, { size: 18, weight: 600, color: T.text, spacing: 0.3 });
-      icon(ctx, 'map-pin', 20, 72, 26, T.text, 2);
-      const L = state.location;
-      let label;
-      if (!prefs.locationEnabled) label = 'Location off';
-      else if (!L) label = 'Locating…';
-      else if (L.error) label = L.error === 'denied' ? 'Permission denied' : 'Location unavailable';
-      else label = L.label || `${L.lat.toFixed(2)}°, ${L.lon.toFixed(2)}°`;
-      text(ctx, label, 58, 91, { size: 16, weight: 500, color: T.text, maxWidth: 270 });
-      if (L && !L.error && L.accuracy) text(ctx, `LIVE · ±${L.accuracy < 1000 ? Math.round(L.accuracy) + ' m' : (L.accuracy / 1000).toFixed(0) + ' km'}`, 58, 109, { size: 10.5, color: T.textFaint });
-      // morning, afternoon, evening or night where you are, with the next sunrise or sunset
-      if (L && !L.error) {
-        const now = new Date(), d = dayPart(L, now);
-        icon(ctx, d.night ? 'moon' : 'sun', 20, 132, 24, d.night ? T.text : '#f5b83d', 2);
-        text(ctx, d.label, 54, 151, { size: 15, weight: 600, color: T.text, maxWidth: 120 });
-        if (d.next) text(ctx, d.next, 54, 171, { size: 11.5, color: T.textDim, maxWidth: 120 });
-        text(ctx, skyNow(now).phase, 54, d.next ? 189 : 171, { size: 11.5, color: T.textFaint, maxWidth: 120 });
+      p.region('loc', 0, 0, 200, 140, () => actions.openWindow('settings', { tab: 'privacy' }));
+      const L = state.location, ok = L && !L.error, W = 158; // the left column stops before the globe
+      text(ctx, 'LOCATION', 20, 34, { size: 16, weight: 600, color: T.text, spacing: 0.3 });
+      icon(ctx, 'map-pin', 18, 44, 18, T.text, 2);
+      if (!ok) {
+        const msg = !prefs.locationEnabled ? 'Location off' : !L ? 'Locating…' : L.error === 'denied' ? 'Permission denied' : 'Location unavailable';
+        text(ctx, msg, 42, 58, { size: 14.5, weight: 600, color: T.text, maxWidth: W });
+        return;
       }
+      // where you are: building or compound, street, neighbourhood and city
+      const A = L.address || {};
+      const lines = [A.place, A.street, A.area || L.label].filter(Boolean);
+      if (!lines.length) lines.push(L.label || 'Finding the address…');
+      // a long building or compound name wraps onto a second line instead of being cut off
+      ctx.font = '600 14.5px Inter';
+      let y = 58;
+      if (ctx.measureText(lines[0]).width > W) {
+        const two = wrap(ctx, lines[0], W, { size: 13.5, weight: 600 });
+        two.slice(0, 2).forEach((l, k) => text(ctx, k === 1 && two.length > 2 ? l + '…' : l, 42, 56 + k * 16, { size: 13.5, weight: 600, color: T.text, maxWidth: W }));
+        y = 72;
+      } else text(ctx, lines[0], 42, y, { size: 14.5, weight: 600, color: T.text, maxWidth: W });
+      lines.slice(1, 3).forEach((l, k) => text(ctx, l, 42, y + 18 + k * 16, { size: 12, color: T.textDim, maxWidth: W }));
+      // exact coordinates and how sure the headset is (Quest locates by Wi-Fi)
+      const ns = `${Math.abs(L.lat).toFixed(5)}° ${L.lat >= 0 ? 'N' : 'S'}`, ew = `${Math.abs(L.lon).toFixed(5)}° ${L.lon >= 0 ? 'E' : 'W'}`;
+      text(ctx, `${ns}, ${ew}`, 20, 128, { size: 11, weight: 500, color: T.text, maxWidth: 180 });
+      if (L.accuracy) text(ctx, `LIVE · accurate to ±${L.accuracy < 1000 ? Math.round(L.accuracy) + ' m' : (L.accuracy / 1000).toFixed(0) + ' km'}`, 20, 144, { size: 10, weight: 600, color: T.textFaint, spacing: 0.3 });
+      // morning, afternoon, evening or night, with sunrise, sunset and the moon
+      ctx.fillStyle = T.strokeDim; ctx.fillRect(18, 162, p.w - 36, 1);
+      const now = new Date(), d = dayPart(L, now);
+      icon(ctx, d.night ? 'moon' : 'sun', 18, 178, 22, d.night ? T.text : '#f5b83d', 2);
+      text(ctx, d.label, 48, 195, { size: 15, weight: 600, color: T.text });
+      if (d.rise) text(ctx, `Sunrise ${d.rise}`, p.w - 20, 193, { size: 12, color: T.textDim, align: 'right' });
+      text(ctx, `${skyNow(now).phase} tonight`, 48, 220, { size: 11.5, color: T.textFaint, maxWidth: 160 });
+      if (d.set) text(ctx, `Sunset ${d.set}`, p.w - 20, 220, { size: 12, color: T.textDim, align: 'right' });
     },
   });
 
-/** "Morning" / "Afternoon" / "Evening" / "Night", from the sun where you are (and the forecast's sunrise and sunset). */
+/** "Morning" / "Afternoon" / "Evening" / "Night" where you are, from the sun's height, plus the sunrise and sunset
+ *  times from the forecast (wall-clock times at your location, turned into real instants with its offset). */
 function dayPart(L, now) {
   const alt = sunAltitude(L.lat, L.lon, now);
   const day0 = state.weather?.daily?.[0], day1 = state.weather?.daily?.[1];
-  const t = (s) => { if (!s) return null; const w = new Date(s + 'Z'); return new Date(w.getTime() - offsetMin(w) * 60000); }, fmt = (x) => x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() });
+  const t = (s) => { if (!s) return null; const w = new Date(s + 'Z'); return new Date(w.getTime() - offsetMin(w) * 60000); };
+  const fmt = (x) => x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() });
   const rise = t(day0?.sunrise), set = t(day0?.sunset), rise1 = t(day1?.sunrise);
-  const sameDay = rise && wall(rise).toDateString() === wall(now).toDateString();
-  if (alt < -6) return { night: true, label: 'Night', next: sameDay && now < rise ? `Sunrise ${fmt(rise)}` : rise1 ? `Sunrise ${fmt(rise1)}` : '' };
-  const later = (x) => x && sameDay && now < x;
+  const today = rise && wall(rise).toDateString() === wall(now).toDateString();
+  // after today's sunset, the next sunrise is tomorrow's
+  const times = { rise: rise ? fmt(today && set && now > set && rise1 ? rise1 : rise) : '', set: set ? fmt(set) : '' };
+  if (alt < -6) return { ...times, night: true, label: 'Night' };
   const noon = rise && set ? new Date((rise.getTime() + set.getTime()) / 2) : null;
-  if (alt < 0) return { night: !later(set) ? true : false, label: later(set) || (noon && now > noon) ? 'Evening' : 'Dawn', next: later(set) ? `Sunset ${fmt(set)}` : later(rise) ? `Sunrise ${fmt(rise)}` : '' };
-  const label = noon ? (now < noon ? 'Morning' : set && set - now < 75 * 60e3 ? 'Evening' : 'Afternoon') : 'Daytime';
-  return { night: false, label, next: later(set) ? `Sunset ${fmt(set)}` : '' };
+  const pm = noon ? now > noon : wall(now).getHours() >= 12;
+  if (alt < 0) return { ...times, night: true, label: pm ? 'Evening' : 'Dawn' };
+  const label = !pm ? 'Morning' : set && set - now < 75 * 60e3 ? 'Evening' : 'Afternoon';
+  return { ...times, night: false, label };
 }
 
   // ---------------- F. today's to-do list (in place of messages) ----------------
