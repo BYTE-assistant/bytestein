@@ -163,7 +163,7 @@ export function buildDashboard(actions) {
         x += text(ctx, String(U.used), x, 75, { size: 17, weight: 700, color: T.text });
         text(ctx, U.dailyLimit ? ` of ${U.dailyLimit} requests used today` : ' requests today', x, 75, { size: 13.5, weight: 500, color: T.text });
         if (U.dailyLimit) bar(84, Math.max(0, 1 - U.used / U.dailyLimit));
-        text(ctx, U.limitedRecently ? 'Limit reached · try again in a minute' : 'Counted on this headset · free plan limit', 33, 104,
+        text(ctx, U.limitedRecently ? 'Limit reached · try again in a minute' : U.note || 'Counted on this headset · free plan limit', 33, 104,
           { size: 10.5, color: U.limitedRecently ? T.warn : T.textDim, maxWidth: 283 });
       } else {
         text(ctx, U?.offline ? 'Server not connected' : 'Shows after the first answer', 33, 76, { size: 13.5, color: T.textDim });

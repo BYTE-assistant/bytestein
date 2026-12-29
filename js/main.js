@@ -55,7 +55,7 @@ async function ensurePaired() {
 /** Headset-only mode: the keys form (2D view, where the Quest keyboard works). Resolves when saved or skipped. */
 function askKeys() {
   const k = localKeys();
-  $('kGroq').value = k.groq; $('kFish').value = k.fish; $('kVoice').value = k.voice;
+  $('kGroq').value = k.groq; $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice;
   $('keysError').textContent = '';
   $('keysSetup').hidden = false;
   return new Promise((resolve) => {
@@ -64,8 +64,10 @@ function askKeys() {
     $('keysForm').onsubmit = async (ev) => {
       ev.preventDefault();
       const groq = $('kGroq').value.trim(), fish = $('kFish').value.trim(), voice = $('kVoice').value.trim().replace(/^.*fish\.audio\/(?:[a-z-]+\/)?m\//, '').replace(/[/?#].*$/, '');
+      const gemini = $('kGemini').value.trim();
       if (groq && !groq.startsWith('gsk_')) { $('keysError').textContent = 'A Groq key starts with gsk_.'; return; }
-      saveKeys({ groq, fish, voice });
+      if (gemini && !/^(AIza|AQ\.)/.test(gemini)) { $('keysError').textContent = 'A Gemini key starts with AIza or AQ.'; return; }
+      saveKeys({ groq, gemini, fish, voice });
       if (state.caps) set({ caps: await get('/api/capabilities') });
       done();
     };
