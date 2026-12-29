@@ -1,6 +1,7 @@
 // Real device data. Anything the platform does not expose is reported as unavailable, never simulated.
 import { state, set, prefs, on } from './state.js';
 import { get } from './api.js';
+import { wall, zone, setZone, offsetMin } from './time.js';
 
 // ---------------------------------------------------------------- headset identity
 export function deviceInfo() {
@@ -57,6 +58,17 @@ async function lookupName() {
   } catch { /* keep the coordinates and the last name */ }
 }
 
+// Your time zone, from your location (the headset's own time zone setting can be wrong).
+let zoneChecked = false;
+async function checkZone(lat, lon) {
+  zoneChecked = true;
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&timezone=auto&forecast_days=1&current=temperature_2m`);
+    if (!r.ok) throw new Error(r.status);
+    if (setZone((await r.json()).timezone)) set({ tz: zone() }); // redraws the clock and prayer times
+  } catch { zoneChecked = false; } // try again on the next position
+}
+
 /** Live location: the headset reports every new position as you move (Quest has no GPS; it locates by Wi-Fi). */
 export function initLocation() {
   clearInterval(geoTimer);
@@ -75,6 +87,7 @@ export function initLocation() {
     // look the place name up again when you have moved 250 m or more (at most every 15 s, well within the map service's rules)
     const due = !prev?.label || moved >= 250 || Date.now() - lastGeocode > 10 * 60 * 1000;
     if (due) lookupName();
+    if (moved >= 20000 || !zoneChecked) checkZone(lat, lon);
   };
   const onErr = (err) => {
     if (err.code === 1) set({ location: { error: 'denied' } });
@@ -142,7 +155,7 @@ const SECTION_ICONS = { Assistant: 'sparkles', Dashboard: 'layout-dashboard', Br
 
 export const screenTime = {
   data: (() => { try { return JSON.parse(localStorage.getItem(ST_KEY) || '{}'); } catch { return {}; } })(),
-  dayKey() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; },
+  dayKey() { const d = wall(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; },
   section() {
     if (['listening', 'hearing', 'thinking', 'speaking'].includes(state.assistant) && state.assistant !== 'listening') return 'Assistant';
     const w = state.window;
@@ -188,10 +201,10 @@ export function deviceContext() {
   const B = state.battery;
   return {
     voiceOnly: !!prefs.voiceOnly,
-    localTime: now.toString(),
-    isoTime: new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    tzOffsetMinutes: -now.getTimezoneOffset(),
+    localTime: now.toLocaleString('en-US', { timeZone: zone(), dateStyle: 'full', timeStyle: 'long' }),
+    isoTime: new Date(now.getTime() + offsetMin(now) * 60000).toISOString().slice(0, 19),
+    timeZone: zone() || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    tzOffsetMinutes: offsetMin(now),
     headset: info.model,
     browser: info.browser,
     battery: B && !B.unsupported ? { percent: Math.round(B.level * 100), charging: B.charging,

@@ -1,3 +1,4 @@
+import { wall } from './time.js';
 // Shia (Ja'fari) prayer times, calculated on the headset from the live location and today's date.
 // Method: Shia Ithna-Ashari, Leva Institute, Qom: Fajr at the sun 16° below the horizon, Maghrib at 4° below,
 // Isha at 14° below; midnight is halfway between sunset and the next Fajr.
@@ -18,7 +19,7 @@ function sun(jd) {
 
 /** Times as Date objects for the local calendar day containing `date`. */
 export function prayerTimes(lat, lon, date = new Date(), { fajr = 16, maghrib = 4, isha = 14 } = {}) {
-  const y = date.getFullYear(), m = date.getMonth(), d = date.getDate();
+  const w = wall(date), y = w.getFullYear(), m = w.getMonth(), d = w.getDate(); // the calendar day where you are
   const utcMidnight = Date.UTC(y, m, d); // the calculation runs in UTC hours, then becomes real instants
   const jd0 = utcMidnight / 86400000 + 2440587.5;
   const at = (h) => new Date(utcMidnight + h * 3600000);

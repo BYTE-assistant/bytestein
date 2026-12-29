@@ -4,6 +4,7 @@ import { icon, messageBubble, batteryGlyph } from './icons.js';
 import { state, prefs } from './state.js';
 import { prayerTimes, nextPrayer, PRAYER_ROWS } from './prayer.js';
 import { weatherIcon } from './today.js';
+import { wall, zone } from './time.js';
 
 export const LAYOUT = {
   header: { x: 475, y: 14, w: 310, h: 58, r: 29 },
@@ -23,7 +24,7 @@ export const LAYOUT = {
 };
 
 const fmtK = (n) => (n == null ? '?' : n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n));
-const hm = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const hm = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() });
 
 function fmtDur(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
@@ -45,7 +46,7 @@ export function buildDashboard(actions) {
   mk('clock', {
     glass: false,
     draw(ctx, T) {
-      const now = new Date();
+      const now = wall(); // your location's time, whatever zone the headset is set to
       let h = now.getHours();
       const ampm = h >= 12 ? 'PM' : 'AM';
       h = h % 12 || 12;

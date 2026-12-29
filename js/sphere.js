@@ -39,7 +39,7 @@ void main(){
   float t = uTime * (1.0 - 0.75 * uSleep);
   // organic breathing surface
   float n = snoise(p * 1.6 + vec3(0., t * 0.22, t * 0.13));
-  float r = 1.0 + 0.045 * n * (1.0 + 1.4 * uThink) + 0.02 * sin(t * 0.9);
+  float r = 1.0 + 0.06 * n * (1.0 + 1.2 * uThink) + 0.015 * sin(t * 0.9);
   // listening: slight expansion + ripples driven by the live mic level
   r += uListen * (0.035 + uLevel * 0.22 * (0.5 + 0.5 * snoise(p * 3.2 + t * 2.3)));
   // speaking: the whole sphere swells with the voice, with travelling ripples on top
@@ -64,10 +64,10 @@ void main(){
   gl_Position = projectionMatrix * mv;
   float facing = dot(normalize(position), normalize(uView));
   vFacing = facing;
-  float tw = 0.55 + 0.45 * sin(t * (1.0 + aRand.y * 3.0) + aRand.z * 6.2831);
+  float tw = 0.86 + 0.14 * sin(t * (1.0 + aRand.y * 2.0) + aRand.z * 6.2831);
   float energy = 0.55 + 0.25 * uListen + 0.6 * uSpeak * uLevel + 0.25 * uThink + 0.25 * uHover + 0.2 * uGaze;
-  vAlpha = tw * energy * (0.22 + 0.78 * smoothstep(-0.5, 0.95, facing)) * (1.0 - 0.6 * uSleep) * (aKind > 1.5 ? 0.45 : 1.0);
-  float size = uSize * (0.55 + aRand.x * 0.9) * (aKind > 0.5 && aKind < 1.5 ? 1.25 : 1.0);
+  vAlpha = tw * energy * (0.16 + 0.84 * smoothstep(-0.35, 0.75, facing)) * (1.0 - 0.6 * uSleep) * (aKind > 1.5 ? 0.45 : 1.0);
+  float size = uSize * (0.85 + aRand.x * 0.3) * (aKind > 1.5 ? 0.7 : 1.0);
   gl_PointSize = size * uPixel / -mv.z;
 }`;
 
@@ -90,9 +90,9 @@ void main(){
 const _inv = new THREE.Matrix4(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 
 export class ParticleSphere {
-  constructor({ count = 11000 } = {}) {
+  constructor({ count = 3400 } = {}) {
     const pos = new Float32Array(count * 3), rnd = new Float32Array(count * 4), kind = new Float32Array(count);
-    const surface = Math.floor(count * 0.78), rings = Math.floor(count * 0.16);
+    const surface = Math.floor(count * 0.93), rings = 0; // an even dot grid over the surface, like the reference
     const golden = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < count; i++) {
       let x, y, z, k = 0;
@@ -121,7 +121,7 @@ export class ParticleSphere {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
     this.uniforms = {
       uTime: { value: 0 }, uLevel: { value: 0 }, uListen: { value: 0 }, uThink: { value: 0 }, uSpeak: { value: 0 }, uSleep: { value: 0 },
-      uHover: { value: 0 }, uGaze: { value: 0 }, uPixel: { value: 1 }, uSize: { value: 0.0105 },
+      uHover: { value: 0 }, uGaze: { value: 0 }, uPixel: { value: 1 }, uSize: { value: 0.017 },
       uHand0: { value: new THREE.Vector4() }, uHand1: { value: new THREE.Vector4() }, uPoint: { value: new THREE.Vector4() },
       uView: { value: new THREE.Vector3(0, 0, 1) },
       uColor: { value: new THREE.Color('#cfd6e0') }, uCore: { value: new THREE.Color('#ffffff') }, uLight: { value: 0 }, uOpacity: { value: 1 },

@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { state, set, prefs, savePrefs } from './state.js';
 import { get, post, del, openFile } from './api.js';
 import { deviceInfo, initLocation, initCamera } from './device.js';
+import { zone } from './time.js';
 import { keys as localKeys, saveKeys, brainName, geminiProblem } from './local.js';
 
 const WIN = { x: 380, y: 148, w: 500, h: 382, r: 28 };
@@ -12,7 +13,7 @@ const BODY_Y = 62;
 
 const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const fileIcon = (t) => ({ folder: 'folder', docx: 'file-text', pdf: 'file-text', pptx: 'presentation', xlsx: 'sheet', csv: 'sheet', png: 'image', jpg: 'image', jpeg: 'image' }[t] || 'file');
-const fmtTime = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }); };
+const fmtTime = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: zone() }); };
 
 
 export class Windows {
@@ -487,7 +488,7 @@ export class Windows {
     const d = this.params.data;
     let y = 6;
     const now = new Date();
-    text(ctx, now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), 26, y + 16, { size: 14, weight: 600, color: T.text });
+    text(ctx, now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: zone() }) + ' · ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: zone() }), 26, y + 16, { size: 14, weight: 600, color: T.text });
     y += 28;
     if (!d) return this.para(ctx, T, p, 'Gathering your calendar, email, reminders, tasks and weather…', y);
     const wx = d.weather;
@@ -541,7 +542,7 @@ export class Windows {
     let y = 6;
     if (!d) return this.para(ctx, T, p, 'Loading…', y);
     if (!d.items.length) return this.para(ctx, T, p, 'No pending reminders. Try “Byte, remind me at 6 PM to call the bank.”', y);
-    d.items.forEach((r, i) => { y = this.row(ctx, T, p, 'rr' + i, y, { iconName: 'bell', title: r.text, subtitle: new Date(r.due).toLocaleString(), h: 44 }); });
+    d.items.forEach((r, i) => { y = this.row(ctx, T, p, 'rr' + i, y, { iconName: 'bell', title: r.text, subtitle: new Date(r.due).toLocaleString([], { timeZone: zone() }), h: 44 }); });
     return y;
   }
 }

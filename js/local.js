@@ -480,7 +480,7 @@ async function look(text, image, ctx, c) {
 
 async function morning({ device = {} }) {
   const L = device.location || {};
-  const data = { localTime: new Date().toLocaleString(), timeZone: device.timeZone, notConnected: ['calendar', 'email', 'tasks'], unavailable: [] };
+  const data = { localTime: device.localTime || new Date().toLocaleString(), timeZone: device.timeZone, notConnected: ['calendar', 'email', 'tasks'], unavailable: [] };
   if (L.lat != null) { try { data.weather = await Promise.race([weather(L.lat, L.lon), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]); } catch { data.unavailable.push('weather'); } } else data.notConnected.push('location (for weather)');
   data.reminders = reminders.all().filter((r) => new Date(r.due) < new Date(Date.now() + 864e5));
   data.battery = device.battery;
