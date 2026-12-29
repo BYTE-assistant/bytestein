@@ -6,7 +6,7 @@ import { buildDashboard, LAYOUT } from './panels.js';
 import { ParticleSphere } from './sphere.js';
 import { Globe } from './globe.js';
 import { MicWave } from './wave.js';
-import { buildHeadset } from './headset.js';
+import { buildHeadset, PHOTO_ANGLE } from './headset.js';
 import { Windows } from './windows.js';
 import { Voice } from './voice.js';
 import { Assistant } from './assistant.js';
@@ -206,7 +206,7 @@ function start() {
   dash.add(sphere.group);
   globe = new Globe();
   dash.add(globe.group);
-  headset = buildHeadset();
+  headset = buildHeadset(renderer);
   dash.add(headset);
 
   voice = new Voice({ onUtterance: (t, e) => assistant.onUtterance(t, e), onBargeIn: () => assistant.onBargeIn() });
@@ -313,7 +313,7 @@ function layout() {
   sphere.group.scale.setScalar(sp.r * a.pxToM); // the same size as in the picture, in the headset and on a screen
   sphere.group.lookAt(0, 0, 0);
   const hs = LAYOUT.headset, b = place(hs.cx, hs.cy, R, s);
-  headset.position.copy(b.position);
+  headset.position.copy(b.position).multiplyScalar(0.95); // just in front of the battery glass it sits in
   headset.userData.base = b.position.clone();
   headset.scale.setScalar(hs.w * b.pxToM * 0.7);
   // panels you moved with a controller stay where you put them (headset only)
@@ -833,7 +833,9 @@ function frame(t, xrFrame) {
   // headset float
   if (headset.userData.base) {
     headset.position.y = headset.userData.base.y + Math.sin(time * 0.9) * 0.008;
-    headset.rotation.z = Math.sin(time * 0.6) * 0.02; // gentle sway; it's a photo, so it faces you
+    // full turn about every 24 s; it slows down while facing you so the photo-exact front stays a moment
+    const lap = (time * 0.26) % (Math.PI * 2);
+    headset.userData.setAngle(PHOTO_ANGLE + lap - 0.35 * Math.sin(lap));
   }
 
   // window open: sphere recedes

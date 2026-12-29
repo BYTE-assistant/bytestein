@@ -15,10 +15,10 @@ export const LAYOUT = {
   location: { x: 872, y: 178, w: 346, h: 252, r: 24 }, // top lined up with the AI usage panel
   messages: { x: 35, y: 515, w: 320, h: 117, r: 30 },
   nav: { x: 409, y: 537, w: 442, h: 85, r: 42 }, // centred on x = 630, like the title, clock and sphere
-  battery: { x: 1078, y: 506, w: 150, h: 131, r: 22 },
+  battery: { x: 872, y: 466, w: 356, h: 171, r: 24 }, // wide enough to hold the floating headset on its left
   caption: { x: 380, y: 452, w: 500, h: 78 },
   sphere: { cx: 630, cy: 320, r: 122 },
-  headset: { cx: 968, cy: 532, w: 160 },
+  headset: { cx: 985, cy: 556, w: 140 },
   globe: { cx: 1115, cy: 370, r: 110 },
   window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
 };
@@ -278,6 +278,7 @@ export function buildDashboard(actions) {
   // ---------------- H. battery ----------------
   mk('battery', {
     draw(ctx, T, p) {
+      ctx.translate(p.w - 160, 18); // the battery details sit on the right; the headset floats on the left
       text(ctx, 'BATTERY', 22, 28, { size: 14, weight: 600, color: T.text, spacing: 0.4 });
       const B = state.battery;
       if (!B) { text(ctx, '…', 67, 74, { size: 26, weight: 600, color: T.text }); return; }
