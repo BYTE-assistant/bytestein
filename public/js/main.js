@@ -169,7 +169,7 @@ function start() {
   renderer.xr.setReferenceSpaceType('local-floor');
   // Slightly sharper text in the headset (10% above native resolution) while leaving GPU headroom for 90 Hz.
   // Foveation stays low because most panels sit toward the edges of the view, where strong foveation blurs them.
-  renderer.xr.setFramebufferScaleFactor(1.1);
+  renderer.xr.setFramebufferScaleFactor(1.25); // sharper text in the headset; panels are cheap to draw
   renderer.xr.setFoveation(0.15);
   $('stage').appendChild(renderer.domElement);
 
@@ -287,10 +287,10 @@ function routeTyped(v) {
 }
 
 // ------------------------------------------------------------------ layout & theme
-const XR_FIT = 0.72;
+const XR_FIT = 0.8; // ~70° x 38°: all of it in view, text a size bigger than before
 const BLACK = new THREE.Color(0x000000);
 function layout() {
-  // In the headset the whole dashboard is drawn a bit smaller (about 65° x 35°) so all of it fits in one view.
+  // In the headset the whole dashboard is drawn a bit smaller (about 70° x 38°) so all of it fits in one view.
   // With bare hands (no controllers) the dashboard comes within reach so your fingertip can press it (~55 cm);
   // it looks the same size, because everything keeps its angle in your view.
   const xr = state.xr.active, near = xr && state.xr.hands > 0 && !state.xr.controllers;
@@ -844,8 +844,8 @@ function frame(t, xrFrame) {
   micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
   const micKey = `${state.mic.available}|${state.mic.active}|${state.mic.error}|${prefs.micMuted}|${state.sleep}`;
   if (micKey !== lastMicKey) { lastMicKey = micKey; panels.mic.dirty = true; }
-  const T = THEMES[state.effectiveTheme];
-  if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); }
+  const T = (state.xr.active && THEMES[state.effectiveTheme + 'XR']) || THEMES[state.effectiveTheme];
+  if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); Object.values(panels).forEach((p) => { p.dirty = true; }); windows.panel.dirty = true; sphere.setBacking(T.name === 'light' && state.xr.active ? 0.9 : 0); }
   for (const p of Object.values(panels)) if (p.dirty) p.redraw(T);
   if (windows.panel.dirty && windows.view) windows.panel.redraw(T);
   renderer.render(scene, camera);

@@ -143,6 +143,16 @@ export class ParticleSphere {
     this.halo.scale.setScalar(3.1);
     this.halo.renderOrder = 1;
     this.group.add(this.halo);
+    // A soft shadow behind the sphere, used in the headset so the white particles stand out against a bright room.
+    const sh = document.createElement('canvas'); sh.width = sh.height = 128;
+    const sg = sh.getContext('2d'), rg = sg.createRadialGradient(64, 64, 0, 64, 64, 64);
+    rg.addColorStop(0, 'rgba(20,20,24,0.85)'); rg.addColorStop(0.55, 'rgba(20,20,24,0.55)'); rg.addColorStop(1, 'rgba(20,20,24,0)');
+    sg.fillStyle = rg; sg.fillRect(0, 0, 128, 128);
+    this.backing = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(sh), transparent: true, depthWrite: false, opacity: 0 }));
+    this.backing.scale.setScalar(2.9);
+    this.backing.renderOrder = 0;
+    this.backing.visible = false;
+    this.group.add(this.backing);
     this.targets = { listen: 0, think: 0, speak: 0, sleep: 0, hover: 0, gaze: 0 };
     this.spin = 0;
     this.hitSphere = new THREE.Mesh(new THREE.SphereGeometry(1.05, 16, 12), new THREE.MeshBasicMaterial({ visible: false }));
@@ -159,6 +169,9 @@ export class ParticleSphere {
     this.halo.material.opacity = light ? 0.25 : 1;
     this.material.needsUpdate = true;
   }
+
+  /** Headset only: the soft shadow behind the sphere (0 = off). */
+  setBacking(v) { this.backing.material.opacity = v; this.backing.visible = v > 0; }
 
   setState(s) {
     const T = this.targets;
