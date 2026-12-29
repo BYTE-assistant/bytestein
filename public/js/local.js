@@ -22,8 +22,8 @@ const nowIso = () => new Date().toISOString();
 
 export function keys() { return { ...DEFAULTS, ...load(KEYS, {}) }; }
 export function saveKeys(k) { save(KEYS, { ...keys(), ...k }); }
-export const ready = () => !!keys().groq;
-/** Which AI thinks: Gemini when there's a Gemini key (unless Groq was chosen), else Groq. Groq always does the hearing. */
+export const ready = () => !!(keys().groq || keys().gemini);
+/** Which AI thinks and hears: Gemini when there's a Gemini key (unless Groq was chosen), else Groq. Groq is the eyes. */
 export const brainName = (k = keys()) => (k.gemini && k.brain !== 'groq' ? 'gemini' : 'groq');
 
 /** One-time setup link: …/bytestein/#setup=<base64 JSON>. The part after # never leaves the headset. */
@@ -80,7 +80,7 @@ function usageSnapshot() {
   if (brainName(kk) === 'gemini') { // Gemini thinks; Groq still hears and searches
     const c = load(COUNT, {}), today = c.day === day();
     return { known: false, counted: true, provider: 'Gemini', model: kk.geminiModel, used: today ? c.gemini || 0 : 0, dailyLimit: null,
-      note: `Counted on this headset · Groq: ${today ? c.n || 0 : 0} of 100 (hearing is separate)`,
+      note: `Counted on this headset · Groq (eyes, web search): ${today ? (c.n || 0) + (c.vision || 0) : 0}`,
       limitedRecently: today && c.geminiLimitedAt && Date.now() - c.geminiLimitedAt < 120_000 };
   }
   if (!u) {
@@ -365,7 +365,7 @@ const turnResult = (reply, ctx, sources = []) => ({ reply, actions: ctx.actions,
 
 async function chat({ text, device = {}, image }, extra = '') {
   const ctx = { device, actions: [], cards: [], files: [], userText: text, searched: false };
-  if (!ready()) return { ...turnResult(`My reasoning core isn't set up yet, ${title()}. Add your Groq key in Settings, under Keys.`, ctx), error: 'no_api_key' };
+  if (!ready()) return { ...turnResult(`My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`, ctx), error: 'no_api_key' };
   const c = conv.get();
   if (image) return look(text, image, ctx, c);
   if (c.messages.length > 90) {
@@ -377,16 +377,27 @@ async function chat({ text, device = {}, image }, extra = '') {
   const tools = pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly);
   const k = keys(), sources = [];
   let reply = '', search = true, waited = 0, bad = 0, trimmed = false;
-  let useG = brainName(k) === 'gemini'; // Gemini first; if it's busy, slow or refuses, Groq answers this turn
+  const useG = brainName(k) === 'gemini'; // Gemini is the only brain: no other AI answers for it
+  let gTries = 0;
   ctx.webSources = [];
   const fail = (msg) => { c.messages.length = base; conv.set(c); return turnResult(msg, ctx); };
   for (let step = 0; step < 14; step++) {
     let msg;
     if (useG) {
       const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'low', max_tokens: 8192, tool_choice: 'auto',
-        messages: [{ role: 'system', content: BRAIN.systemPrompt + HEADSET_NOTES }, ...windowOf(c.messages)], tools: [WEB_TOOL, ...tools] });
+        messages: [{ role: 'system', content: BRAIN.systemPrompt + HEADSET_NOTES }, ...windowOf(c.messages)], tools: [...(k.groq ? [WEB_TOOL] : []), ...tools] }, 25000);
       msg = g.ok ? g.json.choices?.[0]?.message : null;
-      if (!msg) { console.warn('Gemini unavailable, answering with Groq:', g.status, (g.text || '').slice(0, 200)); useG = false; continue; }
+      if (!msg) {
+        console.warn('Gemini error', g.status, (g.text || '').slice(0, 200));
+        // busy or slow: one quiet retry, then say what happened
+        if ((g.status === 0 || g.status === 429 || g.status >= 500) && gTries++ < 1) { await new Promise((ok) => setTimeout(ok, 1500)); step--; continue; }
+        if (g.status === 401 || g.status === 403) return fail(`My Gemini key was rejected, ${title()}. Please check it in Settings, under Keys.`);
+        if (g.status === 429) return fail(`Gemini's free limit is full for the moment, ${title()}. Ask me again in a minute.`);
+        if (g.status === 0) return fail(`Gemini didn't answer in time, ${title()}. Please try again.`);
+        if (g.status === 404) return fail(`The Gemini model I use isn't available on your key, ${title()}.`);
+        if (g.ok || g.status === 400) return fail(`Gemini couldn't handle that one, ${title()}. Try asking it another way.`);
+        return fail(`Gemini is busy right now, ${title()}. Please try again in a moment.`);
+      }
     } else {
     const body = { model: k.chatModel, messages: [{ role: 'system', content: BRAIN.systemPrompt + HEADSET_NOTES }, ...forGroq(windowOf(c.messages))],
       tools: [...(search ? [{ type: 'browser_search' }] : []), ...tools], tool_choice: 'auto', max_completion_tokens: 8192 };
@@ -461,11 +472,8 @@ async function look(text, image, ctx, c) {
   const url = image.startsWith('data:') ? image : 'data:image/jpeg;base64,' + image;
   let reply;
   const ask = [{ role: 'system', content: system }, { role: 'user', content: [{ type: 'text', text }, { type: 'image_url', image_url: { url } }] }];
-  if (brainName(k) === 'gemini') {
-    const g = await gemini('/chat/completions', { model: k.geminiModel, max_tokens: 500, reasoning_effort: 'low', messages: ask }, 20000);
-    if (g.ok) reply = (g.json.choices?.[0]?.message?.content || '').trim() || null;
-  }
-  if (!reply) try {
+  if (!k.groq) reply = `I need a Groq key to see, ${k.title}. Add it in Settings, under Keys.`;
+  else try { // Groq is the eyes
     const r = await groq('/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: k.visionModel, max_completion_tokens: 500, temperature: 0.4,
       messages: [{ role: 'system', content: system }, { role: 'user', content: [{ type: 'text', text }, { type: 'image_url', image_url: { url } }] }] }) }, k.visionModel);
     if (r.status === 429) reply = `My eyes need a moment, ${k.title}: Groq's usage limit is full. Ask me again in about ${Math.max(1, Math.round(waitFor(r, await r.text())))} seconds.`;
@@ -508,6 +516,17 @@ const NOISE = new RegExp(BRAIN.noise, 'i');
 const STT_HINT = 'Good morning, Bytestein. Goodnight, Bytestein.';
 async function stt(form) {
   const k = keys();
+  if (brainName(k) === 'gemini') {
+    const data = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = no; fr.readAsDataURL(form.get('audio')); });
+    const body = { model: k.geminiModel, reasoning_effort: 'none', temperature: 0, max_tokens: 400, messages: [
+      { role: 'system', content: `Transcribe the speech in the recording exactly, in the language spoken. Output only the words, with normal punctuation. The assistant's name is Bytestein (also "Byte"); common phrases: ${STT_HINT} If there is no clear speech, output exactly: [silence]` },
+      { role: 'user', content: [{ type: 'input_audio', input_audio: { data, format: 'wav' } }] }] };
+    let g = await gemini('/chat/completions', body, 12000);
+    if (!g.ok && (g.status === 0 || g.status === 429 || g.status >= 500)) { await new Promise((ok) => setTimeout(ok, 800)); g = await gemini('/chat/completions', body, 12000); }
+    if (!g.ok) throw new LocalError(g.status || 504, g.status === 401 || g.status === 403 ? 'Gemini key rejected' : `Speech recognition failed (${g.status || 'no answer'})`);
+    const text = (g.json.choices?.[0]?.message?.content || '').replace(/^["“]|["”]$/g, '').replace(/\[silence\]/gi, '').trim();
+    return { text, noise: !text || NOISE.test(text) || !/\p{L}{2}/u.test(text) };
+  }
   const f = new FormData();
   f.append('file', form.get('audio'), 'speech.wav');
   f.append('model', k.sttModel); f.append('response_format', 'json'); f.append('temperature', '0');
@@ -562,8 +581,8 @@ function ttsTicket({ text }) {
 // ------------------------------------------------------------------ the router: same paths and replies as the server
 const capabilities = () => {
   const k = keys();
-  return { brain: brainName(k), local: true, ai: !!k.groq, model: brainName(k) === 'gemini' ? k.geminiModel : k.chatModel, vision: !!k.groq,
-    stt: { provider: 'groq', ready: !!k.groq }, tts: { provider: k.fish ? k.ttsProvider : 'browser', voice: k.voice, ready: true },
+  return { brain: brainName(k), local: true, ai: ready(), model: brainName(k) === 'gemini' ? k.geminiModel : k.chatModel, vision: !!k.groq,
+    stt: { provider: brainName(k) === 'gemini' ? 'gemini' : 'groq', ready: ready() }, tts: { provider: k.fish ? k.ttsProvider : 'browser', voice: k.voice, ready: true },
     google: false, microsoft: false, canva: false, search: k.groq ? 'groq' : null, userTitle: k.title,
     integrations: integrations() };
 };

@@ -8,9 +8,10 @@
    only to Groq and Fish Audio. Change or remove them any time in **Settings → Keys**.
 3. Allow the microphone and location, press **Enter Mixed Reality**, and say **"Good morning, Bytestein."**
 
-**Optional: Gemini as the brain.** Add a Gemini API key (from aistudio.google.com, it starts with `AIza` or `AQ.`)
-in the keys form or **Settings → Keys → Edit keys**. Gemini (Flash-Lite) then answers and looks through the camera;
-Groq still hears you, runs web searches for Gemini, and answers whenever Gemini is busy or slow (over 15 seconds).
+**Gemini as the brain.** Add a Gemini API key (from aistudio.google.com, it starts with `AIza` or `AQ.`)
+in the keys form or **Settings → Keys → Edit keys**. Gemini (Flash-Lite) then thinks and hears you (speech to text);
+Groq is only the eyes ("what's in front of me?") and looks things up on the web for Gemini, because Google Search
+isn't part of Gemini's free plan. Nothing answers in Gemini's place: if it's busy, BYTESTEIN retries once, then says so.
 **Settings → Keys → Brain** switches between Gemini and Groq.
 
 This runs the brain, hearing, voice, "what's in front of me?", PowerPoint, Word and Excel, memory, reminders

@@ -308,20 +308,20 @@ export class Windows {
     if (tab === 'keys') {
       const k = localKeys(), mask = (v) => (v ? v.slice(0, 7) + '…' + v.slice(-4) : 'not set');
       const gem = brainName(k) === 'gemini';
-      kv(gem ? 'Groq key (hearing, web search, backup)' : 'Groq key (brain, hearing, eyes)', mask(k.groq), k.groq ? T.ok : T.warn);
-      kv('Gemini key (brain, eyes)', mask(k.gemini), k.gemini ? T.ok : T.textDim);
+      kv(gem ? 'Groq key (eyes, web search)' : 'Groq key (brain, hearing, eyes)', mask(k.groq), k.groq ? T.ok : T.warn);
+      kv('Gemini key (brain, hearing)', mask(k.gemini), k.gemini ? T.ok : T.textDim);
       kv('Fish Audio key (voice)', mask(k.fish), k.fish ? T.ok : T.textDim);
       kv('Fish Audio voice code', k.voice || 'not set', k.voice ? T.ok : T.textDim);
       y += 6;
       if (k.gemini) {
         opt('brain', 'Brain', [['auto', 'Gemini'], ['groq', 'Groq']], k.brain === 'groq' ? 'groq' : 'auto', (v) => saveKeys({ brain: v }));
         const gp = gem && geminiProblem();
-        if (gp && Date.now() - gp.at < 3_600_000) y = this.para(ctx, T, p, `Last Gemini problem: ${gp.message}. Groq answered instead.`, y, { size: 11.5, color: T.warn });
+        if (gp && Date.now() - gp.at < 3_600_000) y = this.para(ctx, T, p, `Last Gemini problem: ${gp.message}.`, y, { size: 11.5, color: T.warn });
       }
       pillButton(ctx, T, p, 'kedit', 24, y, 150, 32, 'Edit keys', () => this.h.askKeys(), { size: 12 });
       pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ groq: '', gemini: '', fish: '', voice: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
       y += 46;
-      y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Groq, Google (Gemini) and Fish Audio. With Gemini as the brain, Groq still hears you, runs web searches and answers whenever Gemini is busy. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
+      y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Groq, Google (Gemini) and Fish Audio. With Gemini as the brain, Gemini thinks and hears you; Groq is only the eyes and looks things up on the web for Gemini. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
     } else if (tab === 'appearance') {
       opt('theme', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']], prefs.theme, (v) => { savePrefs({ theme: v }); this.h.applyTheme(); });
       const a = prefs.autoTheme;

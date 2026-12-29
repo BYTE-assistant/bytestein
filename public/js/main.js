@@ -66,6 +66,7 @@ function askKeys() {
       ev.preventDefault();
       const groq = $('kGroq').value.trim(), fish = $('kFish').value.trim(), voice = $('kVoice').value.trim().replace(/^.*fish\.audio\/(?:[a-z-]+\/)?m\//, '').replace(/[/?#].*$/, '');
       const gemini = $('kGemini').value.trim();
+      if (!groq && !gemini) { $('keysError').textContent = 'Add a Gemini key (the brain).'; return; }
       if (groq && !groq.startsWith('gsk_')) { $('keysError').textContent = 'A Groq key starts with gsk_.'; return; }
       if (gemini && !/^(AIza|AQ\.)/.test(gemini)) { $('keysError').textContent = 'A Gemini key starts with AIza or AQ.'; return; }
       saveKeys({ groq, gemini, fish, voice });
