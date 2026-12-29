@@ -46,6 +46,8 @@ export const state = {
   scene: null, // room labels from Space Setup (plane/mesh detection)
   messages: null, // {connected, unread, latest}
   todos: [], // today's to-do list (todos.js)
+  music: null, // what's playing (music.js)
+  playlists: [],
   usage: null, // AI limits left, as the provider reports them
   weather: null,
   caps: null,

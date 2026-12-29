@@ -4,6 +4,9 @@ import { post, get } from './api.js';
 import { deviceContext, captureFrame } from './device.js';
 import { openCommand, findApp } from './apps.js';
 import * as todos from './todos.js';
+import * as music from './music.js';
+import * as lock from './voicelock.js';
+import { songList, keys as localKeys } from './local.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
 const W = '(?:(?:byte|bite|bight|bye|by|buy)[\\s-]*(?:stein|steen|stine|styne|stain|dine|tine|dein)|bytestein|bitestein|bytesdine|byte|bite|bight|bytes)';
@@ -46,6 +49,11 @@ export class Assistant {
       // Asleep: the ONLY thing that wakes BYTESTEIN is "Good morning, Bytestein". Everything else is ignored.
     if (state.sleep) {
       if (RE.morning.test(text)) return this.goodMorning(text);
+      // music you fall asleep to can still be paused, stopped or turned down: "Byte, stop the music"
+      if (music.current() && (RE.wakeStart.test(text) || RE.wakeEnd.test(text))) {
+        const c = music.parse(text.replace(RE.wakeStart, '').replace(RE.wakeEnd, '').trim());
+        if (c && ['pause', 'stop', 'vol', 'resume', 'next'].includes(c.kind)) await this.musicCommand(text.replace(RE.wakeStart, '').replace(RE.wakeEnd, '').trim());
+      }
       return;
     }
     // Pending confirmation can be answered by voice without the wake word.
@@ -56,6 +64,9 @@ export class Assistant {
     if (RE.morning.test(text)) return this.goodMorning(text);
     if (RE.night.test(text)) return this.goodnight();
 
+    // While music plays, the microphone also hears the song: then only what starts or ends with "Byte" is for BYTESTEIN
+    // (unless voice lock is on: it already ignores voices that aren't yours, singers included).
+    if (music.active() && !lock.active() && !RE.wakeStart.test(text) && !RE.wakeEnd.test(text)) return;
     // Awake: everything you say is for BYTESTEIN (no wake word needed) until "Goodnight, Bytestein".
     const command = text.replace(RE.wakeStart, '').replace(RE.wakeEnd, '').trim();
     if (!command) { // just "Byte?"
@@ -65,12 +76,69 @@ export class Assistant {
       this.openConversation(9000);
       return;
     }
-    if (RE.stop.test(command)) { this.voice.stopSpeaking(); return; }
+    if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
+    if (await this.musicCommand(command)) return; // instant: no AI round trip (except making a playlist)
     if (await this.todoCommand(command)) return; // instant: no AI round trip
     const name = openCommand(command);
     const app = name && findApp(name);
     if (app) return this.openApp(app, command); // instant: no AI round trip
     await this.send(command, { look: RE.look.test(command) });
+  }
+
+  /** "Play Yellow by Coldplay", "pause", "next", "make me a playlist of…", "play my gym playlist"… False if it isn't about music. */
+  async musicCommand(command) {
+    const c = music.parse(command);
+    if (!c) return false;
+    this.caption(command, 'user');
+    const say = async (line) => { this.caption(line); await this.voice.speak(line); };
+    const fail = (e) => say(`${e.message || 'The music didn’t start'}, ${this.title}.`);
+    try {
+      switch (c.kind) {
+        case 'pause': music.pause(); return true;
+        case 'resume': music.resume(); return true;
+        case 'stop': music.stop(); return true;
+        case 'next': { const e = await music.next(); if (!e) await say('That was the last song.'); return true; }
+        case 'prev': await music.prev(); return true;
+        case 'vol': { const v = music.changeVolume(c.d); this.status(`MUSIC VOLUME ${v}%`, 2500); return true; }
+        case 'now': { const m = music.current(); await say(m ? `This is ${m.title}${m.channel ? ', from ' + m.channel : ''}.` : 'Nothing is playing right now.'); return true; }
+        case 'show': this.ui.openWindow('music'); return true;
+        case 'playlist': {
+          const pl = music.findPlaylist(c.name);
+          if (!pl) {
+            // no saved playlist by that name: treat it as a request ("play a workout playlist")
+            return this.makePlaylist(`${c.name} playlist`, say, fail);
+          }
+          this.ui.openWindow('music');
+          const first = music.playSongs(pl.songs, pl.name);
+          await say(`Playing your ${pl.name} playlist, ${this.title}.`);
+          await first;
+          return true;
+        }
+        case 'make': return this.makePlaylist(c.about, say, fail);
+        case 'play': {
+          const playing = music.play(c.q);
+          this.status('FINDING ' + c.q.toUpperCase(), 4000);
+          const e = await playing;
+          if (e) this.caption(`Playing ${e.title}`);
+          return true;
+        }
+      }
+    } catch (e) { await fail(e); return true; }
+    return false;
+  }
+
+  async makePlaylist(request, say, fail) {
+    if (!localKeys().gemini) { await say(`I need my Gemini key to make playlists, ${this.title}.`); return true; }
+    set({ assistant: 'thinking' });
+    const r = await songList(request);
+    set({ assistant: state.sleep ? 'sleep' : 'listening' });
+    if (r.error) { await say(`${r.error}, ${this.title}.`); return true; }
+    music.savePlaylist(r.name, r.songs);
+    this.ui.openWindow('music');
+    const started = music.playSongs(r.songs, r.name).catch(fail);
+    await say(`Here's your ${r.name} playlist, ${this.title}: ${r.songs.length} songs, starting with ${r.songs[0].replace(' - ', "'s ")}.`);
+    await started;
+    return true;
   }
 
   /** "Add buy milk to my list", "tick off milk", "what's on my to-do list"… Returns false if it isn't a to-do command. */

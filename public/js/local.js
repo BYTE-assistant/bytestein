@@ -12,7 +12,7 @@ const WIKI = 'https://en.wikipedia.org';
 const KEYS = 'bytestein.local.keys', MEM = 'bytestein.local.memory', REM = 'bytestein.local.reminders',
   CONV = 'bytestein.local.conversation', USAGE = 'bytestein.local.usage';
 const DEFAULTS = { gemini: '', geminiModel: 'gemini-flash-lite-latest', imageModel: 'gemini-2.5-flash-image',
-  fish: '', voice: '', fishModel: 's2.1-pro-free', ttsProvider: 'fish', title: 'Mahdi Sir' };
+  youtube: '', fish: '', voice: '', fishModel: 's2.1-pro-free', ttsProvider: 'fish', title: 'Mahdi Sir' };
 
 // ------------------------------------------------------------------ small storage helpers
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -33,7 +33,7 @@ export function takeSetupFromHash() {
   try {
     const k = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
     const pick = {};
-    for (const f of ['gemini', 'fish', 'voice']) if (typeof k[f] === 'string') pick[f] = k[f].trim();
+    for (const f of ['gemini', 'fish', 'voice', 'youtube']) if (typeof k[f] === 'string') pick[f] = k[f].trim();
     saveKeys(pick);
   } catch { /* bad link: ignore */ }
   history.replaceState(null, '', location.pathname + location.search); // wipe the keys from the address bar
@@ -167,6 +167,18 @@ async function gemini(path, body, ms = 15000, { native = false, kind = 'chat' } 
   } finally { clearTimeout(t); }
 }
 export const geminiProblem = () => load(GEMINI_ERR, null);
+
+/** A playlist from Gemini: a short name and up to 20 real songs, "Artist - Title", for what you asked. */
+export async function songList(request) {
+  const r = await gemini('/chat/completions', { model: keys().geminiModel, temperature: 0.7, messages: [
+    { role: 'system', content: 'You make music playlists. Answer with the playlist name on the first line (2 to 4 words, no quotes, no word "playlist"), then one real, well-known song per line as "Artist - Title". 15 to 20 songs. No numbering, no other text. If the request names a language, country, mood, artist or era, follow it.' },
+    { role: 'user', content: request }] }, 25000);
+  if (!r.ok) return { error: r.status === 429 ? 'Gemini’s free limit is used up for now' : 'Gemini didn’t answer' };
+  const lines = String(r.json.choices?.[0]?.message?.content || '').split('\n').map((l) => l.replace(/^[\s\d.)*•-]+/, '').replace(/["“”]/g, '').trim()).filter(Boolean);
+  const name = (lines.shift() || 'My mix').replace(/playlist/i, '').trim().slice(0, 40) || 'My mix';
+  const songs = lines.filter((l) => / [-–—] /.test(l)).map((l) => l.replace(/\s[–—]\s/, ' - ')).slice(0, 20);
+  return songs.length ? { name, songs } : { error: 'Gemini didn’t give me any songs' };
+}
 
 /** Looking things up: Wikipedia's free search (Google Search isn't part of Gemini's free plan). */
 async function webSearch(query, ctx) {
