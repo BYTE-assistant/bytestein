@@ -201,7 +201,23 @@ async function deletePath(path) {
 /** One Gemini request, with a time limit. */
 const GEMINI_ERR = 'bytestein.local.geminiError';
 const geminiWhy = (t) => { try { const j = JSON.parse(t); return (Array.isArray(j) ? j[0] : j).error?.message || t; } catch { return t; } };
-async function gemini(path, body, ms = 15000, { native = false, kind = 'chat' } = {}) {
+/** Gemini, with a backup: if no answer comes within a few seconds (its servers sometimes stall), the same request
+ *  is sent once more in parallel and whichever answers first is used. A busy answer (503) is retried at once. */
+async function gemini(path, body, ms = 15000, opts = {}) {
+  if (opts.kind === 'image' || opts.hedge === false) return geminiOnce(path, body, ms, opts);
+  const first = geminiOnce(path, body, ms, opts);
+  const backup = new Promise((ok) => setTimeout(ok, 5000)).then(() => 'late');
+  const r = await Promise.race([first, backup]);
+  if (r !== 'late') {
+    if (r.status === 503 || r.status === 500) return geminiOnce(path, body, ms, opts); // busy: straight away again
+    return r;
+  }
+  const second = geminiOnce(path, body, ms, opts);
+  const firstOk = (x) => (x.ok ? x : Promise.reject(x));
+  try { return await Promise.any([first.then(firstOk), second.then(firstOk)]); }
+  catch { return second; }
+}
+async function geminiOnce(path, body, ms = 15000, { native = false, kind = 'chat' } = {}) {
   const k = keys(), ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
   if (!k.gemini) return { ok: false, status: 401, text: 'no Gemini key' };
   try {
@@ -340,7 +356,7 @@ async function geocode(name) {
 // ------------------------------------------------------------------ the brain (same rules and tools as the server's)
 // Everything on the headset that the AI can do for you, in one tool.
 const CONTROLS = ['theme_dark', 'theme_light', 'theme_auto', 'sleep_mode', 'wake', 'lock', 'unlock', 'recenter', 'reset_layout',
-  'open_apps', 'open_browser', 'open_files', 'open_settings', 'open_messages', 'open_calendar', 'open_weather', 'open_music', 'open_map', 'open_todos', 'open_places',
+  'open_apps', 'open_browser', 'open_files', 'open_settings', 'open_messages', 'open_calendar', 'open_weather', 'open_music', 'open_map', 'open_todos', 'open_places', 'open_timers',
   'open_photos', 'open_presentations', 'open_documents', 'open_spreadsheets', 'edit_presentation', 'close_window', 'back', 'scroll_down', 'scroll_up',
   'map_zoom_in', 'map_zoom_out', 'leave_place', 'next_place_view',
   'play_music', 'pause_music', 'resume_music', 'next_song', 'previous_song', 'stop_music', 'volume_up', 'volume_down',
@@ -358,6 +374,9 @@ const HEADSET_NOTES = `
 - Your own knowledge stops around early 2025, and today's date is in the device context. Before answering anything about events, seasons, results, records, people's current roles, prices or anything that may have changed since then, call web_search (Wikipedia) first and answer from it. Never claim something hasn't happened yet just because you don't know about it. You cannot open a specific web page yourself here; for breaking news, say Wikipedia may not have it yet.
 - You can make pictures with make_image; you can see through the headset camera when the user asks what is in front of them.`;
 const THINK = /<think>[\s\S]*?<\/think>/g;
+
+/** Only real work (files, research, maths, plans) gets Gemini's thinking step; chat and commands answer straight away. */
+const needsThought = (t) => /\b(presentation|power ?point|slides?|document|report|essay|spreadsheet|excel|budget|plan|research|compare|analy[sz]e|calculate|solve|equation|code|program|step by step|explain why|summari[sz]e)\b/i.test(t);
 
 function pickTools(text, voiceOnly) {
   const g = new Set(['core', 'office', 'files']);
@@ -463,7 +482,7 @@ async function chat({ text, device = {}, image }, extra = '') {
   let reply = '', tries = 0;
   const fail = (msg) => { c.messages.length = base; conv.set(c); return turnResult(msg, ctx); };
   for (let step = 0; step < 14; step++) {
-    const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'low', max_tokens: 8192, tool_choice: 'auto',
+    const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: needsThought(text) ? 'low' : 'none', max_tokens: 8192, tool_choice: 'auto',
       messages: [{ role: 'system', content: BRAIN.systemPrompt + HEADSET_NOTES }, ...windowOf(c.messages)], tools }, 25000);
     const msg = g.ok ? g.json.choices?.[0]?.message : null;
     if (!msg) {
@@ -510,7 +529,7 @@ async function look(text, image, ctx, c) {
   const k = keys();
   const system = BRAIN.personality + `\n\n# Your eyes\nThe image is a photo just taken by the user's headset camera, showing what is in front of them. Answer their question about it in 1 to 4 short spoken sentences: no lists, no markdown. Read any text they ask about exactly as written. Describe only what you can actually see; if something is unclear, say so. Address the user as ${k.title}.`;
   const url = image.startsWith('data:') ? image : 'data:image/jpeg;base64,' + image;
-  const g = await gemini('/chat/completions', { model: k.geminiModel, max_tokens: 500, reasoning_effort: 'low',
+  const g = await gemini('/chat/completions', { model: k.geminiModel, max_tokens: 500, reasoning_effort: 'none',
     messages: [{ role: 'system', content: system }, { role: 'user', content: [{ type: 'text', text }, { type: 'image_url', image_url: { url } }] }] }, 25000);
   let reply;
   if (g.ok) reply = (g.json.choices?.[0]?.message?.content || '').replace(THINK, '').trim() || "I couldn't make out anything clearly.";

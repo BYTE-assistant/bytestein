@@ -224,6 +224,7 @@ function start() {
   voice = new Voice({ onUtterance: (t, e) => assistant.onUtterance(t, e), onBargeIn: () => assistant.onBargeIn() });
   windows = new Windows({
     get assistant() { return assistant; },
+    showMap: () => showMap(),
     voice,
     applyTheme,
     recenter: () => recenter(),
@@ -308,7 +309,7 @@ function start() {
     const m = new Date().getMinutes();
     if (m !== lastMinute) { lastMinute = m; dirty('clock'); if (prefs.theme === 'auto') applyTheme(); }
   }, 1000);
-  setInterval(() => dirty('screen'), 10000);
+  setInterval(() => dirty('screen'), 30000);
 
   addEventListener('resize', onResize);
   onResize();
@@ -500,6 +501,7 @@ function runAction(a) {
     case 'open_music': return windows.open('music');
     case 'open_todos': return windows.open('todos');
     case 'open_places': return windows.open('places');
+    case 'open_timers': return windows.open('timers');
     case 'open_map': return showMap();
     case 'open_photos': return windows.open('files', { path: 'Photos' });
     case 'open_presentations': return windows.open('files', { path: 'Presentations' });
@@ -1018,7 +1020,7 @@ function frame(t, xrFrame) {
   micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
   // system panel: frame rate, memory and network, refreshed once a second
   sysFrames++; sysTime += dt;
-  if (sysTime >= 1) {
+  if (sysTime >= 5) { // every 5 s: redrawing a panel costs a frame's worth of work on the Quest
     const mem = performance.memory, conn = navigator.connection;
     const xs = renderer.xr.getSession?.();
     set({ sys: { fps: sysFrames / sysTime, target: xs?.frameRate || (state.xr.active ? 72 : 60),

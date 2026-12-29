@@ -9,6 +9,7 @@ import { zone } from './time.js';
 import { WeatherScene } from './weatherfx.js';
 import { MapView } from './mapview.js';
 import { SlideEditor, THEME_LOOK } from './slideedit.js';
+import * as timers from './timers.js';
 import { weatherIcon, conditionOf } from './today.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, saveKeys, geminiProblem } from './local.js';
@@ -23,6 +24,19 @@ const PLACES = [
   ['Africa and Oceania', [['Marrakesh'], ['Cape Town'], ['Victoria Falls'], ['Serengeti'], ['Zanzibar'], ['Sydney'], ['Melbourne'], ['Great Barrier Reef'], ['Auckland'], ['Queenstown']]],
   ['Nature and space', [['Iceland'], ['Northern lights', 'aurora'], ['Sahara'], ['Antarctica'], ['Yosemite'], ['Banff'], ['Dolomites'], ['Norway fjords', 'Geirangerfjord'], ['Mars', 'Mars Curiosity']]],
 ];
+
+// App colours (the Apps grid)
+const APP_COLOURS = {
+  'Good Morning': '#F5A623', Music: '#FA2D55', Weather: '#2F9BFF', Calendar: '#F0473C', Timers: '#FF8A00', Map: '#34C759', Places: '#0FB5AE',
+  Conversation: '#5E5CE6', Reminders: '#FF9F0A', Files: '#1E88E5', Browser: '#0A84FF', Memory: '#BF5AF2', 'Look Around': '#8E8E93',
+  'Canva Designs': '#00C4CC', 'Sleep Mode': '#3A3A8C',
+  YouTube: '#FF0033', 'YouTube Music': '#FF0033', Netflix: '#E50914', 'Prime Video': '#00A8E1', 'Disney+': '#113CCF', Spotify: '#1DB954',
+  Twitch: '#9146FF', Discord: '#5865F2', WhatsApp: '#25D366', Telegram: '#2AABEE', Messenger: '#0084FF', Instagram: '#E1306C', TikTok: '#111111',
+  Facebook: '#1877F2', X: '#111111', Reddit: '#FF4500', LinkedIn: '#0A66C2', Gmail: '#EA4335', Outlook: '#0078D4', 'Google Drive': '#1FA463',
+  'Google Docs': '#4285F4', 'Google Sheets': '#0F9D58', 'Google Slides': '#F4B400', Word: '#2B579A', Excel: '#217346', PowerPoint: '#D24726',
+  'Microsoft 365': '#EB3C00', Canva: '#00C4CC', 'Google Maps': '#34A853',
+};
+const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16), f = (c) => Math.max(0, Math.min(255, Math.round(c * (1 + k)))); return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`; };
 
 const WIN = { x: 380, y: 148, w: 500, h: 382, r: 28 };
 const BODY_Y = 62;
@@ -125,7 +139,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', map: 'Map', places: 'Places in 360°', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', timers: 'Timers', map: 'Map', places: 'Places in 360°', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -216,6 +230,9 @@ export class Windows {
       { title: 'Music', icon: 'music', run: () => this.open('music', {}, { push: true }) },
       { title: 'Weather', icon: 'cloud-sun', run: () => this.open('weather', {}, { push: true }) },
       { title: 'Calendar', icon: 'calendar', run: () => this.open('calendar', {}, { push: true }) },
+      { title: 'Timers', icon: 'timer', run: () => this.open('timers', {}, { push: true }) },
+      { title: 'Map', icon: 'map-pin', run: () => this.h.showMap() },
+      { title: 'Places', icon: 'globe', run: () => this.open('places', {}, { push: true }) },
       { title: 'Conversation', icon: 'messages-square', run: () => this.open('transcript', {}, { push: true }) },
       { title: 'Reminders', icon: 'bell', run: () => this.open('reminders', {}, { push: true }) },
       { title: 'Files', icon: 'folder', run: () => this.open('files') },
@@ -241,7 +258,12 @@ export class Windows {
       ctx.fillStyle = hov ? T.active : T.hover;
       ctx.fill();
       ctx.strokeStyle = T.strokeDim; ctx.lineWidth = 1; ctx.stroke();
-      icon(ctx, t.icon, x + tw / 2 - 12, ty + 12, 24, T.text, 1.7);
+      // each app has its own colour, like on a phone: a coloured rounded square with a white symbol
+      const col = APP_COLOURS[t.title] || '#5B6472';
+      roundRectPath(ctx, x + tw / 2 - 17, ty + 6, 34, 34, 10);
+      const g = ctx.createLinearGradient(0, ty + 6, 0, ty + 40); g.addColorStop(0, col); g.addColorStop(1, shade(col, -0.22));
+      ctx.fillStyle = g; ctx.fill();
+      icon(ctx, t.icon, x + tw / 2 - 11, ty + 12, 22, '#ffffff', 1.8);
       text(ctx, t.title, x + tw / 2, ty + 56, { size: 12.5, weight: 600, color: T.text, align: 'center', maxWidth: tw - 10 });
     });
     return y + Math.ceil(tiles.length / cols) * (th + gap);
@@ -361,6 +383,36 @@ export class Windows {
       return this.para(ctx, T, p, d.preview, y, { size: 12, color: T.textDim });
     }
     return this.para(ctx, T, p, d.preview, y + 22, { size: 12.5, color: T.text });
+  }
+
+  // ------------------------------------------------------------ Timers
+  v_timers(ctx, T, p) {
+    let y = 6;
+    const list = timers.all(), now = Date.now();
+    const clock = (sec) => { sec = Math.max(0, Math.ceil(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + `:${String(s).padStart(2, '0')}`; };
+    if (!list.length) { text(ctx, 'No timers running', p.w / 2, y + 40, { size: 15, color: T.textDim, align: 'center' }); y += 66; }
+    list.forEach((t, i) => {
+      const left = (t.end - now) / 1000, frac = Math.max(0, Math.min(1, left / t.seconds));
+      roundRectPath(ctx, 24, y, p.w - 48, 74, 18); ctx.fillStyle = T.hover; ctx.fill();
+      // a ring that empties as time runs out
+      const cx = 64, cy = y + 37;
+      ctx.lineWidth = 5; ctx.strokeStyle = T.strokeDim; ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#FF8A00'; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(cx, cy, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac); ctx.stroke(); ctx.lineCap = 'butt';
+      icon(ctx, 'timer', cx - 10, cy - 10, 20, T.text, 1.8);
+      text(ctx, clock(left), 104, y + 40, { size: 30, weight: 300, color: T.text });
+      text(ctx, (t.label ? t.label + ' · ' : '') + timers.spoken(t.seconds), 106, y + 60, { size: 11.5, color: T.textFaint, maxWidth: p.w - 200 });
+      pillButton(ctx, T, p, 'tc' + i, p.w - 130, y + 21, 92, 32, 'Cancel', () => { timers.cancelId(t.id); this.refresh(); }, { size: 12.5, danger: true });
+      y += 84;
+    });
+    y = this.section(ctx, T, 'Start a timer', y + 6);
+    const quick = [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [45, '45 min'], [60, '1 hour']];
+    const cols = 3, gap = 8, bw = (p.w - 48 - gap * (cols - 1)) / cols;
+    quick.forEach(([m, label], i) => pillButton(ctx, T, p, 'tq' + i, 24 + (i % cols) * (bw + gap), y + Math.floor(i / cols) * 40, bw, 32, label, () => { timers.add(m * 60); this.refresh(); }, { size: 13 }));
+    y += Math.ceil(quick.length / cols) * 40 + 4;
+    pillButton(ctx, T, p, 'tcustom', 24, y, p.w - 48, 34, 'Other time… (say it)', () => this.h.promptText('How long? e.g. “12 minutes for the tea”', '', (v) => { const t = v && timers.parse('timer for ' + v); if (t?.kind === 'set') { timers.add(t.seconds, t.label); this.refresh(); } }), { size: 13, active: true });
+    y += 44;
+    if (list.length && !this._tick) this._tick = setInterval(() => { if (this.view === 'timers') this.refresh(); else { clearInterval(this._tick); this._tick = null; } }, 1000);
+    return this.para(ctx, T, p, 'By voice: “set a timer for 10 minutes”, “how long is left?”, “cancel the timer”. A timer rings even in sleep mode.', y, { size: 11.5, color: T.textFaint });
   }
 
   // ------------------------------------------------------------ Places: tap a city to stand in it, in 360°
