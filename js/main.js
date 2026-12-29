@@ -18,6 +18,7 @@ import { initToday } from './today.js';
 import { wall } from './time.js';
 import * as voiceLock from './voicelock.js';
 import * as todos from './todos.js';
+import * as music from './music.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -57,7 +58,7 @@ async function ensurePaired() {
 /** Headset-only mode: the keys form (2D view, where the Quest keyboard works). Resolves when saved or skipped. */
 function askKeys() {
   const k = localKeys();
-  $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice;
+  $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice; $('kYoutube').value = k.youtube || '';
   $('keysError').textContent = '';
   $('keysSetup').hidden = false;
   return new Promise((resolve) => {
@@ -69,7 +70,7 @@ function askKeys() {
       const gemini = $('kGemini').value.trim();
       if (!gemini) { $('keysError').textContent = 'Add your Gemini key (the brain).'; return; }
       if (gemini && !/^(AIza|AQ\.)/.test(gemini)) { $('keysError').textContent = 'A Gemini key starts with AIza or AQ.'; return; }
-      saveKeys({ gemini, fish, voice });
+      saveKeys({ gemini, fish, voice, youtube: $('kYoutube').value.trim() });
       if (state.caps) set({ caps: await get('/api/capabilities') });
       done();
     };
@@ -196,6 +197,7 @@ function start() {
     togglePassthrough: () => (state.xr.active ? renderer.xr.getSession()?.end() : enterXR()),
     openWindow: (id, params) => openWindow(id, params),
     toggleTodo: (id) => todos.toggle(id),
+    music: (cmd) => { if (cmd === 'toggle') music.toggle(); else if (cmd === 'next') music.next().catch(() => {}); },
     micSpectrum: () => voice?.micSpectrum(),
   };
   panels = buildDashboard(actions);
@@ -218,6 +220,7 @@ function start() {
     relayout: () => layout(),
     resetLayout: () => resetLayout(),
     todos,
+    music,
     promptText,
     dictate,
     upload,
@@ -241,7 +244,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -261,6 +264,9 @@ function start() {
   on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon); });
   on('messages', () => dirty('messages'));
   on('todos', () => { dirty('messages'); if (windows.view === 'todos') windows.refresh(); });
+  on('music', (m) => { panels.nowplaying.mesh.visible = !!m && !state.sleep; dirty('nowplaying'); if (windows.view === 'music') windows.refresh(); });
+  on('playlists', () => { if (windows.view === 'music') windows.refresh(); });
+  window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); });
   on('xr', () => dirty('passthrough'));
   on('camera', () => dirty('passthrough'));
   on('caption', () => dirty('caption'));
@@ -361,6 +367,7 @@ function applyTheme() {
   Object.entries(panels).forEach(([id, p]) => p.setOpacity(state.sleep ? dimmed[id] ?? 1 : 1));
   globe.group.visible = !state.sleep;
   headset.visible = !state.sleep;
+  panels.nowplaying.mesh.visible = !!state.music && !state.sleep;
   if (changed) console.info('theme', t);
 }
 

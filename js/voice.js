@@ -1,6 +1,7 @@
 // Voice engine: microphone, voice-activity detection, speech-to-text upload, speech playback, barge-in.
 import { state, set, prefs } from './state.js';
 import { api } from './api.js';
+import * as music from './music.js';
 import * as lock from './voicelock.js';
 
 const PREROLL_S = 0.35, END_SILENCE_S = 0.75, MAX_UTTER_S = 20, MIN_SPEECH_S = 0.35;
@@ -111,7 +112,8 @@ export class Voice {
     if (prefs.micMuted) return;
     // adaptive noise floor (quick to fall, slow to rise)
     this.noise = rms < this.noise ? this.noise * 0.9 + rms * 0.1 : this.noise * 0.998 + rms * 0.002;
-    const thresh = Math.max(this.noise * 3.2, 0.012);
+    // with music playing, the speakers reach the mic too: only your own (much closer, louder) voice should start a recording
+    const thresh = music.active() ? Math.max(this.noise * 4.5, 0.03) : Math.max(this.noise * 3.2, 0.012);
     const speaking = rms > thresh;
 
     // barge-in: user talks over BYTESTEIN

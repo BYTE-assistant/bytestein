@@ -34,10 +34,11 @@
   <div id="keysSetup" class="modal" hidden>
     <form id="keysForm" class="card" autocomplete="off">
       <h2>Your BYTESTEIN keys</h2>
-      <p>BYTESTEIN runs on this headset. Your keys are saved only in this headset’s browser and sent only to Google (Gemini) and Fish Audio.</p>
+      <p>BYTESTEIN runs on this headset. Your keys are saved only in this headset’s browser and sent only to Google (Gemini, and YouTube for music) and Fish Audio.</p>
       <label>Gemini API key (brain, hearing, eyes, images)<input id="kGemini" type="password" placeholder="AIza… or AQ.…" spellcheck="false" autocapitalize="off"></label>
       <label>Fish Audio API key (voice)<input id="kFish" type="password" placeholder="optional" spellcheck="false" autocapitalize="off"></label>
       <label>Fish Audio voice code<input id="kVoice" placeholder="the code after fish.audio/m/" spellcheck="false" autocapitalize="off"></label>
+      <label>YouTube key (music)<input id="kYoutube" type="password" placeholder="optional · AIza…" spellcheck="false" autocapitalize="off"></label>
       <p id="keysError" class="error"></p>
       <div class="row"><button type="button" class="pill ghost" id="keysLater">Later</button><button class="pill" type="submit">Save</button></div>
     </form>
