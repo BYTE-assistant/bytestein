@@ -105,12 +105,13 @@ export async function suggestName(ref) {
 /** Play one of your playlists (or a single video you added). */
 export async function playPlaylist(pl, { shuffle = false } = {}) {
   const p = await loadApi();
-  current = { name: pl.name, list: pl.list, video: pl.video };
+  current = { name: pl.name, list: pl.list, video: pl.video, videos: pl.videos };
   info = { title: '', channel: '', index: 0, count: 0 };
   mode = 'loading'; errors = 0; wantShuffle = shuffle;
   publish();
   p.setShuffle?.(false);
-  if (pl.list) p.loadPlaylist({ list: pl.list, listType: 'playlist', index: 0 });
+  if (pl.videos?.length) p.loadPlaylist(shuffle ? [...pl.videos].sort(() => Math.random() - 0.5) : pl.videos, 0); // a list of songs
+  else if (pl.list) p.loadPlaylist({ list: pl.list, listType: 'playlist', index: 0 });
   else p.loadVideoById(pl.video);
   applyVolume();
   return current;
@@ -121,10 +122,10 @@ export function resume() { if (!current) return false; player?.playVideo?.(); mo
 export function toggle() { if (mode === 'playing' || mode === 'loading') pause(); else resume(); }
 export async function next() {
   if (!current) return null;
-  if (current.list && info.index + 1 < info.count) { player.nextVideo(); return current; }
+  if ((current.list || current.videos) && info.index + 1 < info.count) { player.nextVideo(); return current; }
   stop(); return null;
 }
-export async function prev() { if (!current) return null; if (current.list && info.index > 0) player.previousVideo(); else { player?.seekTo?.(0, true); player?.playVideo?.(); } return current; }
+export async function prev() { if (!current) return null; if ((current.list || current.videos) && info.index > 0) player.previousVideo(); else { player?.seekTo?.(0, true); player?.playVideo?.(); } return current; }
 export function stop() { player?.stopVideo?.(); current = null; info = { title: '', channel: '', index: 0, count: 0 }; mode = 'idle'; publish(); }
 export async function jump(i) { player?.playVideoAt?.(i); return current; }
 export function changeVolume(d) { savePrefs({ musicVolume: Math.max(5, Math.min(100, volume() + d)) }); applyVolume(); publish(); return volume(); }
@@ -135,7 +136,7 @@ export const nowPlaying = () => (current ? { title: info.title || current.name, 
 function loadPl() { try { return JSON.parse(localStorage.getItem(PL_KEY) || '{}'); } catch { return {}; } }
 function savePl(all) { localStorage.setItem(PL_KEY, JSON.stringify(all)); set({ playlists: playlists() }); }
 export function playlists() {
-  return Object.entries(loadPl()).map(([name, p]) => ({ name, list: p.list, video: p.video, created: p.created })).sort((a, b) => b.created - a.created);
+  return Object.entries(loadPl()).map(([name, p]) => ({ name, list: p.list, video: p.video, videos: p.videos, created: p.created })).sort((a, b) => b.created - a.created);
 }
 export function addPlaylist(name, ref) {
   const all = loadPl();
@@ -150,6 +151,15 @@ export function findPlaylist(name) {
   return all.find((p) => p.name.toLowerCase() === n) || all.find((p) => p.name.toLowerCase().includes(n) || n.includes(p.name.toLowerCase())) || null;
 }
 try { localStorage.removeItem('bytestein.playlists'); } catch { /* old song-list playlists needed a YouTube key */ }
+
+// Mahdi's playlist, ready on every headset (songs he asked for; found on YouTube by name).
+const MY_PLAYLIST = { name: 'My playlist', videos: [
+  'iYZIUtDAFIw', // You Say Run — My Hero Academia OST
+  'CmWOpmoQlow', // سفرة إلى الله (Safara ila Allah) — Haidar Al-Baiyati
+  '3SqhXiimlrg', // departure! — Hunter x Hunter ("you can fly away") — Masatoshi Ono
+  'WBN3Vh_l03I', // The End of the World — Sienna Spiro (Avengers: Doomsday), 1 hour
+] };
+(() => { try { const all = loadPl(); if (!all[MY_PLAYLIST.name] || all[MY_PLAYLIST.name].v !== 1) { all[MY_PLAYLIST.name] = { videos: MY_PLAYLIST.videos, created: Date.now(), v: 1 }; localStorage.setItem(PL_KEY, JSON.stringify(all)); } } catch { /* storage blocked */ } })();
 
 /** A playlist link opened as …/bytestein/#playlist=<link>&name=<name> is added (handy for links from a phone). */
 export function addFromHash() {
