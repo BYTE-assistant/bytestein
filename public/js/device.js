@@ -45,16 +45,26 @@ async function lookupName() {
   if (!L || L.error) return;
   lastGeocode = Date.now();
   try {
-    let label;
-    try { ({ label } = await get(`/api/location/reverse?lat=${L.lat}&lon=${L.lon}`)); } catch (e) {
-      if (!state.local) throw e;
-      // headset-only mode: ask OpenStreetMap directly
-      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${L.lat.toFixed(4)}&lon=${L.lon.toFixed(4)}&format=jsonv2&zoom=10&accept-language=en`);
-      const a = (await r.json()).address || {};
-      label = [a.city || a.town || a.village || a.county || a.state, a.country].filter(Boolean).join(', ');
+    let label, address = null;
+    try {
+      // OpenStreetMap at street level: the building or compound you're in, the street, the neighbourhood
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${L.lat.toFixed(6)}&lon=${L.lon.toFixed(6)}&format=jsonv2&zoom=18&addressdetails=1&namedetails=1&accept-language=en`);
+      if (!r.ok) throw new Error(r.status);
+      const j = await r.json(), a = j.address || {};
+      const city = a.city || a.town || a.village || a.municipality || a.county || a.state;
+      label = [city, a.country].filter(Boolean).join(', ');
+      const road = a.road || a.pedestrian || a.footway || a.path || a.street;
+      const street = road ? (a.house_number ? `${road} ${a.house_number}` : road) : '';
+      const place = j.name || a.amenity || a.building || a.residential || a.shop || a.office || a.tourism || a.leisure || '';
+      const area = [...new Set([a.neighbourhood || a.quarter || a.residential || a.suburb, a.suburb || a.city_district, city].filter(Boolean))]
+        .filter((x) => x !== place).slice(0, 2).join(', ');
+      address = { place: place !== road ? place : '', street, area, country: a.country || '' };
       if (!label) throw new Error('no place name');
+    } catch (e) {
+      if (state.local) throw e;
+      ({ label } = await get(`/api/location/reverse?lat=${L.lat}&lon=${L.lon}`)); // with a computer: its own lookup
     }
-    if (state.location?.lat === L.lat && state.location?.lon === L.lon) set({ location: { ...state.location, label } });
+    if (state.location?.lat === L.lat && state.location?.lon === L.lon) set({ location: { ...state.location, label, address } });
   } catch { /* keep the coordinates and the last name */ }
 }
 
@@ -83,9 +93,9 @@ export function initLocation() {
     const prev = state.location?.error ? null : state.location;
     const moved = prev?.lat != null ? metres(prev.lat, prev.lon, lat, lon) : Infinity;
     // keep the last place name for short moves; after a long one, show coordinates until the new name arrives
-    set({ location: { lat, lon, accuracy, label: moved < 5000 ? prev?.label || '' : '', live: true, updated: Date.now() } });
-    // look the place name up again when you have moved 250 m or more (at most every 15 s, well within the map service's rules)
-    const due = !prev?.label || moved >= 250 || Date.now() - lastGeocode > 10 * 60 * 1000;
+    set({ location: { lat, lon, accuracy, label: moved < 5000 ? prev?.label || '' : '', address: moved < 60 ? prev?.address || null : null, live: true, updated: Date.now() } });
+    // look the address up again when you have moved 40 m or more (at most every 15 s, well within the map service's rules)
+    const due = !prev?.label || moved >= 40 || Date.now() - lastGeocode > 10 * 60 * 1000;
     if (due) lookupName();
     if (moved >= 20000 || !zoneChecked) checkZone(lat, lon);
   };
@@ -209,7 +219,7 @@ export function deviceContext() {
     browser: info.browser,
     battery: B && !B.unsupported ? { percent: Math.round(B.level * 100), charging: B.charging,
       minutesRemaining: Number.isFinite(B.dischargingTime) ? Math.round(B.dischargingTime / 60) : null } : 'not exposed by browser',
-    location: state.location && !state.location.error ? { lat: +state.location.lat.toFixed(3), lon: +state.location.lon.toFixed(3), label: state.location.label } : null,
+    location: state.location && !state.location.error ? { lat: +state.location.lat.toFixed(5), lon: +state.location.lon.toFixed(5), label: state.location.label, address: state.location.address || undefined, accuracyMetres: state.location.accuracy ? Math.round(state.location.accuracy) : undefined } : null,
     passthrough: state.xr.active ? (state.xr.blend === 'opaque' ? 'immersive VR' : 'mixed reality passthrough active') : 'not in immersive mode',
     tracking: state.xr.active ? { hands: state.xr.hands, controllers: state.xr.controllers, mode: state.xr.tracking } : null,
     roomScene: state.scene,
