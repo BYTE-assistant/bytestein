@@ -13,6 +13,17 @@ import { weatherIcon, conditionOf } from './today.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, saveKeys, geminiProblem } from './local.js';
 
+// Places in the Places window: [label, what to search for]
+const PLACES = [
+  ['Holy places', [['Karbala', 'Imam Husayn Shrine'], ['Najaf', 'Imam Ali Shrine'], ['Mashhad', 'Imam Reza shrine'], ['Mecca', 'Masjid al-Haram'], ['Medina', 'Al-Masjid an-Nabawi'], ['Jerusalem', 'Al-Aqsa'], ['Kadhimiya', 'Al-Kadhimiya Mosque'], ['Samarra', 'Al-Askari Shrine'], ['Qom', 'Fatima Masumeh Shrine']]],
+  ['Middle East', [['Beirut'], ['Byblos'], ['Baalbek'], ['Dubai'], ['Abu Dhabi'], ['Doha'], ['Istanbul'], ['Cairo'], ['Giza pyramids', 'Giza'], ['Petra'], ['Isfahan'], ['Baghdad']]],
+  ['Europe', [['Paris'], ['Eiffel Tower'], ['London'], ['Rome'], ['Colosseum'], ['Venice'], ['Barcelona'], ['Madrid'], ['Amsterdam'], ['Berlin'], ['Prague'], ['Vienna'], ['Athens'], ['Santorini'], ['Lisbon'], ['Swiss Alps', 'Matterhorn'], ['Moscow'], ['Edinburgh']]],
+  ['Asia', [['Tokyo'], ['Kyoto'], ['Mount Fuji'], ['Seoul'], ['Hong Kong'], ['Shanghai'], ['Beijing'], ['Great Wall', 'Great Wall of China'], ['Singapore'], ['Bangkok'], ['Bali'], ['Taj Mahal'], ['Mumbai'], ['Kuala Lumpur'], ['Maldives']]],
+  ['Americas', [['New York'], ['Times Square'], ['Los Angeles'], ['San Francisco'], ['Las Vegas'], ['Grand Canyon'], ['Miami'], ['Chicago'], ['Niagara Falls'], ['Toronto'], ['Rio de Janeiro'], ['Machu Picchu'], ['Mexico City'], ['Buenos Aires'], ['Havana']]],
+  ['Africa and Oceania', [['Marrakesh'], ['Cape Town'], ['Victoria Falls'], ['Serengeti'], ['Zanzibar'], ['Sydney'], ['Melbourne'], ['Great Barrier Reef'], ['Auckland'], ['Queenstown']]],
+  ['Nature and space', [['Iceland'], ['Northern lights', 'aurora'], ['Sahara'], ['Antarctica'], ['Yosemite'], ['Banff'], ['Dolomites'], ['Norway fjords', 'Geirangerfjord'], ['Mars', 'Mars Curiosity']]],
+];
+
 const WIN = { x: 380, y: 148, w: 500, h: 382, r: 28 };
 const BODY_Y = 62;
 
@@ -114,7 +125,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', map: 'Map', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', map: 'Map', places: 'Places in 360°', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -350,6 +361,24 @@ export class Windows {
       return this.para(ctx, T, p, d.preview, y, { size: 12, color: T.textDim });
     }
     return this.para(ctx, T, p, d.preview, y + 22, { size: 12.5, color: T.text });
+  }
+
+  // ------------------------------------------------------------ Places: tap a city to stand in it, in 360°
+  v_places(ctx, T, p) {
+    let y = 4;
+    y = this.para(ctx, T, p, 'Tap a place to stand inside a real 360° photo of it. You can also say “take me to …” with any city or landmark.', y, { size: 12, color: T.textDim });
+    const cols = 3, gap = 8, bw = (p.w - 48 - gap * (cols - 1)) / cols, bh = 32;
+    PLACES.forEach(([group, list], gi) => {
+      y += 6;
+      text(ctx, group.toUpperCase(), 26, y + 12, { size: 10.5, weight: 600, spacing: 0.8, color: T.textFaint });
+      y += 20;
+      list.forEach(([label, search], i) => {
+        const x = 24 + (i % cols) * (bw + gap), yy = y + Math.floor(i / cols) * (bh + gap);
+        pillButton(ctx, T, p, `pl${gi}_${i}`, x, yy, bw, bh, label, () => { this.close(); this.h.assistant.travelTo(search || label); }, { size: 12 });
+      });
+      y += Math.ceil(list.length / cols) * (bh + gap);
+    });
+    return y + 6;
   }
 
   // ------------------------------------------------------------ Edit a presentation with your hands

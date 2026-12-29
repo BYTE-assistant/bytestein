@@ -44,6 +44,8 @@ export const WEB_APPS = [
 
 // BYTESTEIN's own sections
 export const INTERNAL = [
+  { title: 'Places', view: 'places', alias: ['360', '360 places', 'places', 'cities', 'world tour', 'travel', 'immersive places'] },
+  { title: 'Map', view: 'map', alias: ['the map', 'maps', 'my location'] },
   { title: 'Files', view: 'files', alias: ['my files', 'file manager', 'documents'] },
   { title: 'Weather', view: 'weather', alias: ['the weather', 'forecast', 'weather app'] },
   { title: 'Calendar', view: 'calendar', alias: ['my calendar', 'schedule', 'my schedule', 'calendar app'] },

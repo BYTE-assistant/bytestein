@@ -79,12 +79,12 @@ export class Assistant {
     }
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
     if (await this.slidesCommand(command)) return; // editing a presentation: "next slide", "add a point …"
+    if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
     if (await this.musicCommand(command)) return; // instant: no AI round trip (except making a playlist)
     if (await this.todoCommand(command)) return; // instant: no AI round trip
     if (await this.calendarCommand(command)) return; // instant: "what's on my calendar tomorrow"
     if (await this.weatherCommand(command)) return; // instant: "what's the weather", "will it rain tomorrow"
     if (await this.folderCommand(command)) return; // instant: "open my photos", "open the presentation you made"
-    if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
     if (await this.lockCommand(command)) return; // "lock mode": the dashboard stays put so you can walk up to it
     if (await this.mapCommand(command)) return; // "show me where I am": the live map flies down to you
     const name = openCommand(command);
@@ -172,10 +172,10 @@ export class Assistant {
   }
 
   async lockCommand(command) {
-    const c = command.toLowerCase().replace(/[.!?]+$/, '');
+    const c = command.toLowerCase().replace(/[.!?,]+/g, '').replace(/^(hey |ok |okay )?(byte ?stein|byte|bite|bight)\s*/, '').replace(/\s*please$/, '').trim();
     if (/\bvoice\b/.test(c)) return false; // "voice lock" is something else (Settings → Voice)
-    const lockIt = /\b(go (in|into|to) lock mode|lock mode( on)?|turn on lock mode|lock (it|the (screen|dashboard|panels?|display|view|interface)|everything|the layout)( here| in place| there)?|lock in place|stay (here|there|put|in place)|freeze (the )?(dashboard|screen))\b/.test(c);
-    const unlock = /\b(unlock( it| the (screen|dashboard|panels?))?|exit lock mode|leave lock mode|lock mode off|turn off lock mode|stop lock mode|follow me( again)?)\b/.test(c);
+    const lockIt = /^(lock|lock it|lock up|lock this|lock that|lock here|stay|stay there|stay here|don'?t move|stop following( me)?|lock (the )?mode)$|\b(go (in|into|to|on) (lock|log|lot|lok|look) mode|(lock|log|lot|lok) mode( on)?|stop following me|don'?t follow me|keep it (here|there|in place)|turn on lock mode|lock (it|the (screen|dashboard|panels?|display|view|interface)|everything|the layout)( here| in place| there)?|lock in place|stay (here|there|put|in place)|freeze (the )?(dashboard|screen))\b/.test(c);
+    const unlock = /^(unlock|unlocked|follow|follow me)$|\b(un ?lock|unlock(ed)?|exit (lock|log|lot) mode|(lock|log|lot) mode off|come with me|start following( me)?|unlock( it| the (screen|dashboard|panels?))?|exit lock mode|leave lock mode|lock mode off|turn off lock mode|stop lock mode|follow me( again)?)\b/.test(c);
     if (!lockIt && !unlock) return false;
     this.caption(command, 'user');
     const on = unlock ? false : true;
@@ -211,7 +211,7 @@ export class Assistant {
     const c = command.toLowerCase().replace(/[.!?]+$/, '');
     const here = state.travel;
     if (here) {
-      if (/\b(take me (back|home)|bring me (back|home)|go (back|home)|back (home|to (the )?dashboard)|exit|leave( here)?|stop (the )?(tour|view|travel)|i'?m done|return)\b/.test(c)) {
+      if (/\b(out|exit|leave|close|stop|end|quit|back|home|dashboard|return|enough|done|finish|escape)\b/.test(c) && !/\b(next|another|more)\b/.test(c)) {
         this.caption(command, 'user'); this.ui.travel('home');
         const m = `Welcome back, ${this.title}.`; this.caption(m); await this.voice.speak(m); return true;
       }
@@ -228,11 +228,19 @@ export class Assistant {
         const m = `You're in ${here.place}: ${it.name}. Photo by ${it.artist}.`; this.caption(m); await this.voice.speak(m); return true;
       }
     }
+    if (/\b(where can (i|you take me|we) go|what places|show (me )?(the )?(places|cities|360 places)|list (of )?(places|cities)|places i can (go|visit))\b/.test(c)) {
+      this.caption(command, 'user'); this.ui.openWindow('places');
+      const m2 = `Pick anywhere you like, ${this.title}, or name any city.`; this.caption(m2); await this.voice.speak(m2); return true;
+    }
     const m = c.match(/\b(?:take me to|bring me to|travel to|teleport me to|transport me to|fly me to|go to|let'?s go to|visit|i want to (?:go to|see|visit|be in)|immersive view of|show me (?:a 360 (?:view )?of|360 of|an immersive view of)|put me in)\s+(.+)/);
     if (!m) return false;
     let place = m[1].replace(/\b(please|now|byte|bytestein|in (360|vr|virtual reality|immersive( view)?)|immersive(ly)?)\b/g, ' ').replace(/\s+/g, ' ').trim();
     place = place.replace(/^(the city of|the|a|an)\s+/, '');
     if (!place || /^(sleep|bed|settings|files|browser|apps|music|my |the dashboard|home|calendar|weather)/.test(place)) return false;
+    if (/^(somewhere|anywhere|something|some ?place|a (nice|cool|beautiful|new|different|random) (place|city|spot)|(nice|cool|beautiful|new|other) places?|places?|the world|around the world)\b/.test(place)) {
+      this.caption(command, 'user'); this.ui.openWindow('places');
+      const m2 = `Pick anywhere you like, ${this.title}, or name any city.`; this.caption(m2); await this.voice.speak(m2); return true;
+    }
     place = place.replace(/\b\w/g, (ch) => ch.toUpperCase());
     this.caption(command, 'user');
     await this.travelTo(place);

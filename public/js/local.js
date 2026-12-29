@@ -267,14 +267,18 @@ async function makeImage(a, ctx) {
   const k = keys();
   const g = await gemini(`/models/${k.imageModel}:generateContent`, { contents: [{ role: 'user', parts: [{ text: String(a.prompt || '') }] }],
     generationConfig: { responseModalities: ['IMAGE', 'TEXT'] } }, 90000, { native: true, kind: 'image' });
-  if (!g.ok) {
-    if (g.status === 429) return { error: "Gemini's free plan doesn't include making images (Google answered: quota exceeded). Image making works once billing is turned on for this Google key at aistudio.google.com. Tell the user this plainly; do not describe an image as if you made one." };
-    return { error: `Image making failed (${g.status || 'no answer'}): ${String(geminiWhy(g.text || '')).slice(0, 160)}` };
+  let blob, ext, by = 'Gemini';
+  const part = g.ok ? (g.json.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData || p.inline_data) : null;
+  if (part) {
+    const d = part.inlineData || part.inline_data, mime = d.mimeType || d.mime_type || 'image/png';
+    ext = mime.includes('jpeg') ? 'jpg' : 'png';
+    blob = new Blob([Uint8Array.from(atob(d.data), (ch) => ch.charCodeAt(0))], { type: mime });
+  } else {
+    // Gemini's free plan doesn't make pictures: use Pollinations instead (free, no key; one picture every 45 s per connection)
+    const r = await pollinations(String(a.prompt || ''));
+    if (r.error) return { error: r.error };
+    ({ blob } = r); ext = 'jpg'; by = 'Pollinations';
   }
-  const part = (g.json.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData || p.inline_data);
-  if (!part) return { error: 'Gemini returned no image for that description (it may have declined it). Tell the user.' };
-  const d = part.inlineData || part.inline_data, mime = d.mimeType || d.mime_type || 'image/png', ext = mime.includes('jpeg') ? 'jpg' : 'png';
-  const blob = new Blob([Uint8Array.from(atob(d.data), (ch) => ch.charCodeAt(0))], { type: mime });
   const title = String(a.title || a.prompt || 'Image').slice(0, 60);
   const path = await uniquePath('Photos', title, ext);
   await putFile(path, blob, { title, outline: String(a.prompt || '') });
@@ -282,7 +286,23 @@ async function makeImage(a, ctx) {
   ctx.files.push(res);
   ctx.actions.push({ type: 'open_file', path });
   memory.add(`Created image "${title}" at ${path}`, 'file');
-  return { ...res, status: 'image created, saved in Files and shown to the user' };
+  return { ...res, made_with: by, status: 'image created, saved in Files and shown to the user' };
+}
+
+/** A picture from Pollinations (free, no key). If the free limit is busy, waits the time it asks (once). */
+async function pollinations(prompt) {
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 900))}?width=1280&height=896&nologo=true&seed=${Math.floor(Math.random() * 1e6)}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let r;
+    try { r = await fetch(url, { signal: AbortSignal.timeout(120000) }); } catch { return { error: 'The picture service did not answer. Tell the user to try again in a minute.' }; }
+    const type = r.headers.get('content-type') || '';
+    if (r.ok && type.startsWith('image/')) return { blob: await r.blob() };
+    const j = await r.json().catch(() => ({}));
+    const wait = +((j.error?.message || '').match(/Retry after (\d+)s/) || [])[1];
+    if (attempt === 0 && wait && wait <= 50) { await new Promise((ok) => setTimeout(ok, (wait + 1) * 1000)); continue; }
+    return { error: r.status === 402 ? 'The free picture service allows one picture every 45 seconds. Tell the user to ask again in a minute.' : `The picture service failed (${r.status}). Tell the user plainly; do not describe an image as if you made one.` };
+  }
+  return { error: 'The picture service is busy. Tell the user to try again in a minute.' };
 }
 
 const WMO = { 0: 'Clear', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle',
@@ -313,6 +333,19 @@ async function geocode(name) {
 }
 
 // ------------------------------------------------------------------ the brain (same rules and tools as the server's)
+// Everything on the headset that the AI can do for you, in one tool.
+const CONTROLS = ['theme_dark', 'theme_light', 'theme_auto', 'sleep_mode', 'wake', 'lock', 'unlock', 'recenter',
+  'open_apps', 'open_browser', 'open_files', 'open_settings', 'open_messages', 'open_calendar', 'open_weather', 'open_music', 'open_map', 'open_todos', 'open_places',
+  'open_photos', 'open_presentations', 'open_documents', 'open_spreadsheets', 'edit_presentation', 'close_window', 'back', 'scroll_down', 'scroll_up',
+  'map_zoom_in', 'map_zoom_out', 'leave_place', 'next_place_view',
+  'play_music', 'pause_music', 'resume_music', 'next_song', 'previous_song', 'stop_music', 'volume_up', 'volume_down',
+  'next_slide', 'previous_slide', 'mic_mute', 'mic_unmute'];
+{
+  const ui = BRAIN.tools.find((t) => t.function.name === 'ui_action');
+  if (ui) ui.function = { name: 'ui_action', description: 'Control anything on the BYTESTEIN headset: themes, sleep, lock mode (dashboard stays put / follows), open any app or window, folders, the map, leave or change a 360° place, music (playlist name optional), volume, slides in the presentation editor, scrolling, microphone. Use it whenever the user asks to do something with the interface, in any wording. Call it, then confirm in a few words.',
+    parameters: { type: 'object', properties: { action: { type: 'string', enum: CONTROLS }, url: { type: 'string', description: 'for open_browser' }, playlist: { type: 'string', description: 'for play_music: playlist name, empty for the newest' } }, required: ['action'] } };
+}
+
 const HEADSET_NOTES = `
 # Headset-only mode
 - You are running entirely on the user's headset, with no BYTESTEIN server. The headset has its own calendar: use add_event, list_events, update_event and delete_event for appointments and schedules (not set_reminder, which is for simple reminders). Email, Google/Outlook calendars, Canva and PDF files are not available in this mode: if the user asks for them, say in one sentence that they need the BYTESTEIN server on a computer, then offer what you can do.

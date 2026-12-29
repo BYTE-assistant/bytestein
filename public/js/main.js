@@ -202,6 +202,7 @@ function start() {
   const actions = {
     travel: (cmd, place) => travel(cmd, place),
     showMap: () => showMap(),
+    toggleLock: () => { const on = setLocked(prefs.followMe); assistant.status(on ? 'LOCKED IN PLACE · TAP BYTESTEIN TO UNLOCK' : 'UNLOCKED · FOLLOWING YOU', 2500); },
     toggleMic: () => toggleMic(),
     togglePassthrough: () => (state.xr.active ? renderer.xr.getSession()?.end() : enterXR()),
     openWindow: (id, params) => openWindow(id, params),
@@ -491,6 +492,37 @@ function runAction(a) {
     case 'open_messages': return windows.open('messages');
     case 'close_window': return windows.close();
     case 'recenter': return recenter();
+    case 'lock': return setLocked(true);
+    case 'unlock': return setLocked(false);
+    case 'open_calendar': return windows.open('calendar');
+    case 'open_weather': return windows.open('weather');
+    case 'open_music': return windows.open('music');
+    case 'open_todos': return windows.open('todos');
+    case 'open_places': return windows.open('places');
+    case 'open_map': return showMap();
+    case 'open_photos': return windows.open('files', { path: 'Photos' });
+    case 'open_presentations': return windows.open('files', { path: 'Presentations' });
+    case 'open_documents': return windows.open('files', { path: 'Documents' });
+    case 'open_spreadsheets': return windows.open('files', { path: 'Spreadsheets' });
+    case 'edit_presentation': return assistant.slidesCommand('edit my presentation');
+    case 'back': return windows.stack.length ? windows.back() : windows.close();
+    case 'scroll_down': return windows.scrollBy(220);
+    case 'scroll_up': return windows.scrollBy(-220);
+    case 'map_zoom_in': return windows.map.zoomBy(2);
+    case 'map_zoom_out': return windows.map.zoomBy(-2);
+    case 'leave_place': return travel('home');
+    case 'next_place_view': return travel('next');
+    case 'play_music': { const pl = music.findPlaylist(a.playlist || '') || music.playlists()[0]; return pl && music.playPlaylist(pl); }
+    case 'pause_music': return music.pause();
+    case 'resume_music': return music.resume();
+    case 'next_song': return music.next();
+    case 'previous_song': return music.prev();
+    case 'stop_music': return music.stop();
+    case 'volume_up': return music.changeVolume(15);
+    case 'volume_down': return music.changeVolume(-15);
+    case 'next_slide': case 'previous_slide': { const ed = windows.view === 'slides' && typeof windows.data.editor === 'object' ? windows.data.editor : null; if (ed) { ed.go(a.action === 'next_slide' || a.type === 'next_slide' ? 1 : -1); windows.refresh(); } return; }
+    case 'mic_mute': savePrefs({ micMuted: true }); voice.applyMute(); panels.mic.dirty = true; return;
+    case 'mic_unmute': savePrefs({ micMuted: false }); voice.applyMute(); panels.mic.dirty = true; return;
   }
 }
 
@@ -869,7 +901,7 @@ function followHead(dt, pointing, holding) {
   const dist = _head.distanceTo(dash.position);
   if (!following && (Math.abs(dYaw) > 0.12 || Math.abs(dPitch) > 0.14 || dist > 0.12)) following = true;
   if (!following) return;
-  const k = 1 - Math.exp(-dt * (pointing ? 1.2 : 4));
+  const k = 1 - Math.exp(-dt * (pointing ? 3 : 7)); // quick and smooth; a bit gentler while you're pressing something
   dash.position.lerp(_head, k);
   dash.rotation.y += dYaw * k;
   dash.rotation.x += dPitch * k;
@@ -959,7 +991,7 @@ function frame(t, xrFrame) {
     if (xrFrame) readScene(xrFrame);
   }
 
-  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.hit), controllers.some((c) => c.userData.grab || c.userData.touching));
+  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.pinched || c.userData.touching), controllers.some((c) => c.userData.grab || c.userData.touching));
 
   // headset float
   if (headset.userData.base) {
@@ -1015,6 +1047,6 @@ function onResize() {
   renderer.setSize(innerWidth, innerHeight);
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
 window.BYTESTEIN = { state, prefs, get panels() { return panels; }, get windows() { return windows; }, get assistant() { return assistant; }, screenTime, say: (v) => { ensureAudio(); routeTyped(v); } };
 boot();
