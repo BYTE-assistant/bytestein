@@ -833,9 +833,8 @@ function frame(t, xrFrame) {
   // headset float
   if (headset.userData.base) {
     headset.position.y = headset.userData.base.y + Math.sin(time * 0.9) * 0.008;
-    // full turn about every 24 s; it slows down while facing you so the photo-exact front stays a moment
-    const lap = (time * 0.26) % (Math.PI * 2);
-    headset.userData.setAngle(PHOTO_ANGLE + lap - 0.35 * Math.sin(lap));
+    headset.userData.setAngle(PHOTO_ANGLE); // the photo, facing you
+    headset.rotation.z = Math.sin(time * 0.6) * 0.02; // gentle sway
   }
 
   // window open: sphere recedes

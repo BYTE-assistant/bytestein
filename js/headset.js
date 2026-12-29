@@ -96,11 +96,9 @@ export const PHOTO_ANGLE = -0.8;
 export function buildHeadset(renderer) {
   const root = new THREE.Group();
   const spin = new THREE.Group();
-  const model = buildHeadsetModel(renderer);
-  model.rotation.y = 0; // the turn is set by setAngle
-  spin.add(model);
+  // photo only (the user's choice); the 3D model below is kept but not built
   root.add(spin);
-  const W = 1.38, H = W * 575 / 807; // the photo's proportions, sized to sit on the 3D model
+  const W = 1.5, H = W * 575 / 807; // the photo's proportions
   const tex = new THREE.TextureLoader().load(new URL('../assets/headset.png', import.meta.url).href);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -123,7 +121,7 @@ export function buildHeadset(renderer) {
   root.userData.setAngle(PHOTO_ANGLE);
   return root;
 }
-const PHOTO_OFFSET = { x: -0.2, y: 0.12 };
+const PHOTO_OFFSET = { x: 0, y: 0 };
 
 /** The earlier 3D model built from shapes (kept for reference, no longer shown). */
 export function buildHeadsetModel(renderer) {
