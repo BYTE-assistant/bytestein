@@ -84,6 +84,7 @@ export class Assistant {
     if (await this.weatherCommand(command)) return; // instant: "what's the weather", "will it rain tomorrow"
     if (await this.folderCommand(command)) return; // instant: "open my photos", "open the presentation you made"
     if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
+    if (await this.mapCommand(command)) return; // "show me where I am": the live map flies down to you
     const name = openCommand(command);
     const app = name && findApp(name);
     if (app) return this.openApp(app, command); // instant: no AI round trip
@@ -130,6 +131,26 @@ export class Assistant {
       }
     } catch (e) { await fail(e); return true; }
     return false;
+  }
+
+  /** The live map: "show me where I am", "where am I?", "zoom in on my location", "track me"; "zoom in/out" while it's open. */
+  async mapCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '');
+    if (state.travel) return false;
+    const L = state.location;
+    if (this.ui.mapOpen?.() && /^(zoom in|zoom out|closer|further|farther|zoom in more|zoom out more|zoom (way )?(in|out))$/.test(c)) {
+      this.ui.mapZoom(/in|closer/.test(c) ? 2 : -2); return true;
+    }
+    const ask = /\bwhere am i\b|\b(show|zoom in on|zoom into|zoom to|find|track|locate|follow)\b.*\b(me|my (location|position|address)|where i am)\b|\b(map|my location)\b.*\b(show|open|zoom)\b|^(open|show) (the )?map$|\bshow me (on )?(the )?map\b/.test(c);
+    if (!ask) return false;
+    this.caption(command, 'user');
+    if (!L || L.error) { const m = `I don't know where you are yet, ${this.title}. Allow location in Settings, Privacy.`; this.caption(m); await this.voice.speak(m); return true; }
+    this.ui.showMap();
+    const A = L.address || {};
+    const where = [A.place, A.street, A.area || L.label].filter(Boolean).slice(0, 3).join(', ') || L.label || 'here';
+    const m = `You're at ${where}, ${this.title}.`;
+    this.caption(m); await this.voice.speak(m);
+    return true;
   }
 
   /** Immersive places: "take me to Tokyo", "another view", "where am I?", "take me home". */

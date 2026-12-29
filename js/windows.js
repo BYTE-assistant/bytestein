@@ -7,6 +7,7 @@ import { get, post, del, openFile } from './api.js';
 import { deviceInfo, initLocation, initCamera } from './device.js';
 import { zone } from './time.js';
 import { WeatherScene } from './weatherfx.js';
+import { MapView } from './mapview.js';
 import { weatherIcon, conditionOf } from './today.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, saveKeys, geminiProblem } from './local.js';
@@ -41,6 +42,8 @@ export class Windows {
     this.panel.setVisible(false);
     this.wx = new WeatherScene(); // animated sky for the Weather app
     this.panel.mesh.add(this.wx.mesh);
+    this.map = new MapView(); // live map for the Map window
+    this.panel.mesh.add(this.map.mesh);
   }
 
   // ------------------------------------------------------------ navigation
@@ -109,7 +112,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', map: 'Map', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -125,6 +128,7 @@ export class Windows {
     ctx.fillRect(18, 56, p.w - 36, 1);
 
     this.wx.mesh.visible = false; // the Weather app turns it on
+    this.map.mesh.visible = false; // and the Map window this
     // scrollable body
     ctx.save();
     ctx.beginPath();
@@ -507,6 +511,32 @@ export class Windows {
   }
 
   // ------------------------------------------------------------ Messages
+  // ------------------------------------------------------------ Map: where you are, live
+  v_map(ctx, T, p) {
+    const L = state.location, M = this.map;
+    let y = 4;
+    if (!L || L.error) return this.para(ctx, T, p, !L ? 'Finding where you are…' : 'The map needs your location: Settings → Privacy → Location.', y);
+    // the map fills what's left after one row of buttons and the address, so nothing needs scrolling
+    const mh = Math.max(180, p.h - BODY_Y - 8 - 4 - 46 - 72 - 12), mx = 14, mw = p.w - 28;
+    if (this.scroll < 4) { M.place(p, mx, BODY_Y + y, mw, mh); M.mesh.visible = true; }
+    else { roundRectPath(ctx, mx, y, mw, mh, 18); ctx.fillStyle = T.hover; ctx.fill(); }
+    y += mh + 12;
+    // zoom and follow buttons
+    const bw = (p.w - 48 - 20) / 3;
+    pillButton(ctx, T, p, 'mzout', 24, y, bw, 34, '−  Zoom out', () => M.zoomBy(-2), { size: 13 });
+    pillButton(ctx, T, p, 'mzin', 34 + bw, y, bw, 34, '+  Zoom in', () => M.zoomBy(2), { size: 13 });
+    pillButton(ctx, T, p, 'mme', 44 + bw * 2, y, bw, 34, M.follow ? 'Following you' : 'Center on me', () => { M.recenter(); M.flyToMe(17); this.refresh(); }, { size: 13, active: M.follow });
+    y += 46;
+    // the address and coordinates, as in the Location panel
+    const A = L.address || {};
+    const first = A.place || A.street || L.label || 'Your location';
+    text(ctx, first, 26, y + 16, { size: 15, weight: 600, color: T.text, maxWidth: p.w - 52 });
+    const rest = [A.place ? A.street : '', A.area || (first !== L.label ? L.label : '')].filter(Boolean).join(' · ');
+    if (rest) text(ctx, rest, 26, y + 35, { size: 12, color: T.textDim, maxWidth: p.w - 52 });
+    text(ctx, `${Math.abs(L.lat).toFixed(5)}° ${L.lat >= 0 ? 'N' : 'S'}, ${Math.abs(L.lon).toFixed(5)}° ${L.lon >= 0 ? 'E' : 'W'}${L.accuracy ? ` · ±${Math.round(L.accuracy)} m` : ''}`, 26, y + (rest ? 53 : 35), { size: 11.5, color: T.textFaint });
+    return y + (rest ? 62 : 44);
+  }
+
   // ------------------------------------------------------------ Weather
   v_weather(ctx, T, p) {
     const W = state.weather, L = state.location;

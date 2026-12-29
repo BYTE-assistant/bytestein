@@ -212,7 +212,7 @@ export function buildDashboard(actions) {
   // ---------------- E. location (globe is a real 3D mesh layered on top) ----------------
   mk('location', {
     draw(ctx, T, p) {
-      p.region('loc', 0, 0, 200, 140, () => actions.openWindow('settings', { tab: 'privacy' }));
+      p.region('loc', 0, 0, p.w, p.h, () => actions.showMap()); // tap: the live map zooms in on you
       const L = state.location, ok = L && !L.error, W = 158; // the left column stops before the globe
       text(ctx, 'LOCATION', 20, 34, { size: 16, weight: 600, color: T.text, spacing: 0.3 });
       icon(ctx, 'map-pin', 18, 44, 18, T.text, 2);
