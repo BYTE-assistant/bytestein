@@ -29,17 +29,9 @@ dashboard in front of you. **Settings → Display → Reset layout** puts every 
 
 ---
 
-### Music (optional): a free YouTube key
+## Music (YouTube playlists, no key)
 
-BYTESTEIN finds songs with YouTube's search, which needs its own key (the Gemini key can't be used for it):
-
-1. Go to console.cloud.google.com and sign in. Create a project (any name) if asked.
-2. APIs & Services → Library → search “YouTube Data API v3” → Enable.
-3. APIs & Services → Credentials → Create credentials → API key. Copy it (starts with `AIza`).
-4. Recommended: Edit the key → API restrictions → Restrict key → YouTube Data API v3. Under Website restrictions add `https://byte-assistant.github.io/*`.
-5. On the headset: Settings → Keys → Edit keys → YouTube key → Save.
-
-The free quota is about 100 song searches a day. Then say “Byte, play Yellow by Coldplay” or “Byte, make me a playlist of chill Arabic songs”.
+In YouTube or YouTube Music, open a playlist (Public or Unlisted), tap Share → Copy link. In BYTESTEIN open Music and tap **Paste link**, or **Add playlist** outside mixed reality and paste it there. Then say “Byte, play my … playlist”.
 
 ## With the server (everything, including mail and calendars)
 

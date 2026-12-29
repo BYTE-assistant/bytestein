@@ -1,25 +1,23 @@
-// Music: BYTESTEIN plays any song you ask for, and makes and keeps playlists.
-// Songs are found with YouTube's search (your own free YouTube key, Settings → Keys) and played by YouTube's own
-// embedded player, hidden on the page: the sound plays in the headset, also inside mixed reality.
-// Playlists are lists of "Artist - Title" kept in this headset's browser; each song is looked up when it comes up.
-import { state, set, on, prefs, savePrefs } from './state.js';
-import { keys } from './local.js';
+// Music: BYTESTEIN plays your own YouTube playlists (added by link), with no key and no account.
+// YouTube's own embedded player plays them, hidden on the page: the sound plays in the headset, also inside mixed reality.
+// Playlists are links kept in this headset's browser; BYTESTEIN reads each song's name from the player as it plays.
+import { set, on, prefs, savePrefs } from './state.js';
 
-const SEARCH = 'https://www.googleapis.com/youtube/v3/search';
-const PL_KEY = 'bytestein.playlists';
+const PL_KEY = 'bytestein.ytplaylists';
 const DUCK = 0.15; // music volume while you speak and while BYTESTEIN answers
 
 export class MusicError extends Error {}
 
 let player = null, apiReady = null;
-let queue = [], index = -1, playlistName = '', mode = 'idle'; // idle | loading | playing | paused
-let ducked = false, token = 0;
+let current = null; // { name, list?, video? } what was asked for
+let info = { title: '', channel: '', index: 0, count: 0 };
+let mode = 'idle'; // idle | loading | playing | paused
+let ducked = false, wantShuffle = false, errors = 0;
 const volume = () => (typeof prefs.musicVolume === 'number' ? prefs.musicVolume : 70);
 
 function publish() {
-  const cur = queue[index];
-  set({ music: cur ? { title: cur.title || cur.q, channel: cur.channel || '', mode, index, count: queue.length, playlist: playlistName,
-    queue: queue.map((e) => e.title || e.q), volume: volume() } : null });
+  set({ music: current ? { title: info.title || (mode === 'loading' ? 'Starting…' : current.name), channel: info.channel, mode, index: info.index, count: info.count,
+    playlist: current.name, queue: [], volume: volume() } : null });
 }
 const applyVolume = () => player?.setVolume?.(Math.round(volume() * (ducked ? DUCK : 1)));
 
@@ -53,114 +51,116 @@ function loadApi() {
   return apiReady;
 }
 
+function readInfo() {
+  const d = player?.getVideoData?.() || {};
+  const ids = player?.getPlaylist?.() || null;
+  info = { title: d.title || info.title, channel: d.author || '', index: Math.max(0, player?.getPlaylistIndex?.() ?? 0), count: ids ? ids.length : 1 };
+}
+
 function onStateChange(e) {
   const S = window.YT.PlayerState;
-  if (e.data === S.PLAYING) { mode = 'playing'; applyVolume(); }
-  else if (e.data === S.PAUSED) mode = 'paused';
+  if (e.data === S.PLAYING) {
+    errors = 0; mode = 'playing'; applyVolume(); readInfo();
+    if (wantShuffle && info.count > 1) { wantShuffle = false; player.setShuffle(true); player.playVideoAt(Math.floor(Math.random() * info.count)); }
+  } else if (e.data === S.PAUSED) mode = 'paused';
   else if (e.data === S.BUFFERING) { if (mode !== 'paused') mode = 'loading'; }
-  else if (e.data === S.ENDED) { next(); return; }
+  else if (e.data === S.ENDED) {
+    readInfo();
+    if (info.index + 1 >= info.count) { stop(); return; } // the playlist is over
+  }
   publish();
 }
 
-function onError() {
-  // 100: removed; 101/150: the owner doesn't allow it to play outside YouTube. Try the next search result, then the next song.
-  const cur = queue[index];
-  if (cur?.candidates && cur.pick + 1 < cur.candidates.length) { cur.pick++; return cue(cur); }
-  if (index + 1 < queue.length) return next();
+function onError(e) {
+  // 100: removed or private; 101/150: its owner doesn't allow it outside YouTube. Skip it.
+  errors++;
+  if (current?.list && errors < 6 && (player?.getPlaylist?.()?.length || 0) > 1) { player.nextVideo(); return; }
+  const why = current?.list ? 'That playlist can’t be played here: it may be private, or its songs aren’t allowed outside YouTube.'
+    : 'That video can’t be played here: its owner doesn’t allow it outside YouTube.';
   stop();
-  window.dispatchEvent(new CustomEvent('bytestein:music', { detail: 'That song can’t be played here: its owner doesn’t allow it outside YouTube.' }));
+  window.dispatchEvent(new CustomEvent('bytestein:music', { detail: why + (e?.data === 100 ? ' Make sure the playlist is Public or Unlisted.' : '') }));
 }
 
-const decode = (s) => { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; };
-
-/** YouTube search: songs that are allowed to play outside YouTube, best match first. */
-export async function search(q) {
-  const key = keys().youtube;
-  if (!key) throw new MusicError('I need a YouTube key to find songs. Add one in Settings, Keys');
-  const u = `${SEARCH}?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&maxResults=5&q=${encodeURIComponent(q)}`;
-  let r;
-  try { r = await fetch(u, { headers: { 'x-goog-api-key': key } }); } catch { throw new MusicError('YouTube could not be reached'); }
-  if (!r.ok) {
-    let why = '';
-    try { why = (await r.json()).error?.errors?.[0]?.reason || ''; } catch {}
-    if (r.status === 403 && /quota/i.test(why)) throw new MusicError('YouTube’s free daily limit for searches is used up. It resets at midnight, Pacific time');
-    if (r.status === 403 && /accessNotConfigured|forbidden/i.test(why)) throw new MusicError('Your YouTube key isn’t switched on for YouTube yet. Turn on “YouTube Data API v3” for it in Google Cloud');
-    if (r.status === 400 || r.status === 401 || r.status === 403) throw new MusicError('YouTube didn’t accept the YouTube key. Check it in Settings, Keys');
-    throw new MusicError('YouTube search isn’t working right now');
-  }
-  const j = await r.json();
-  return (j.items || []).filter((i) => i.id?.videoId).map((i) => ({ id: i.id.videoId, title: decode(i.snippet.title), channel: decode(i.snippet.channelTitle) }));
+/** A YouTube or YouTube Music link (or a bare playlist id) → { list } or { video }; null if it isn't one. */
+export function parseLink(text) {
+  const s = String(text || '').trim();
+  const list = s.match(/[?&]list=([A-Za-z0-9_-]{10,})/);
+  if (list) return { list: list[1] };
+  const vid = s.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([A-Za-z0-9_-]{11})/);
+  if (vid) return { video: vid[1] };
+  if (/^(PL|OLAK5uy_|RD|UU|FL|LL)[A-Za-z0-9_-]{8,}$/.test(s)) return { list: s };
+  return null;
 }
 
-async function cue(entry) {
+/** The playlist's own name from YouTube, to suggest when you add it (empty if YouTube won't say). */
+export async function suggestName(ref) {
+  const url = ref.list ? `https://www.youtube.com/playlist?list=${ref.list}` : `https://www.youtube.com/watch?v=${ref.video}`;
+  try {
+    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`);
+    if (r.ok) return ((await r.json()).title || '').slice(0, 40);
+  } catch { /* YouTube didn't answer: you name it */ }
+  return '';
+}
+
+/** Play one of your playlists (or a single video you added). */
+export async function playPlaylist(pl, { shuffle = false } = {}) {
   const p = await loadApi();
-  const c = entry.candidates[entry.pick];
-  entry.title = c.title; entry.channel = c.channel;
-  mode = 'loading';
+  current = { name: pl.name, list: pl.list, video: pl.video };
+  info = { title: '', channel: '', index: 0, count: 0 };
+  mode = 'loading'; errors = 0; wantShuffle = shuffle;
   publish();
-  p.loadVideoById(c.id);
+  p.setShuffle?.(false);
+  if (pl.list) p.loadPlaylist({ list: pl.list, listType: 'playlist', index: 0 });
+  else p.loadVideoById(pl.video);
   applyVolume();
-}
-
-async function start(i) {
-  const my = ++token;
-  index = i;
-  const entry = queue[i];
-  if (!entry) { stop(); return null; }
-  mode = 'loading';
-  publish();
-  if (!entry.candidates) {
-    const found = await search(entry.q);
-    if (my !== token) return null; // something else was asked for meanwhile
-    if (!found.length) {
-      if (i + 1 < queue.length) return start(i + 1);
-      stop();
-      throw new MusicError(`I couldn’t find “${entry.q}” on YouTube`);
-    }
-    entry.candidates = found; entry.pick = 0;
-  }
-  await cue(entry);
-  return entry;
-}
-
-/** Play one song (or anything YouTube finds: "relaxing piano", "Fairuz"). Resolves to what is playing. */
-export async function play(q) {
-  queue = [{ q }]; playlistName = '';
-  return start(0);
-}
-
-/** Play a list of songs ("Artist - Title"). */
-export async function playSongs(songs, name = '') {
-  queue = songs.map((q) => ({ q })); playlistName = name;
-  return start(0);
+  return current;
 }
 
 export function pause() { player?.pauseVideo?.(); mode = 'paused'; publish(); }
-export function resume() { if (!queue[index]) return false; player?.playVideo?.(); mode = 'playing'; publish(); return true; }
+export function resume() { if (!current) return false; player?.playVideo?.(); mode = 'playing'; publish(); return true; }
 export function toggle() { if (mode === 'playing' || mode === 'loading') pause(); else resume(); }
-export function next() { if (index + 1 < queue.length) return start(index + 1); stop(); return Promise.resolve(null); }
-export function prev() { if (index > 0) return start(index - 1); if (queue[index]) { player?.seekTo?.(0, true); player?.playVideo?.(); } return Promise.resolve(queue[index] || null); }
-export function stop() { token++; player?.stopVideo?.(); queue = []; index = -1; playlistName = ''; mode = 'idle'; publish(); }
-export function jump(i) { return start(i); }
+export async function next() {
+  if (!current) return null;
+  if (current.list && info.index + 1 < info.count) { player.nextVideo(); return current; }
+  stop(); return null;
+}
+export async function prev() { if (!current) return null; if (current.list && info.index > 0) player.previousVideo(); else { player?.seekTo?.(0, true); player?.playVideo?.(); } return current; }
+export function stop() { player?.stopVideo?.(); current = null; info = { title: '', channel: '', index: 0, count: 0 }; mode = 'idle'; publish(); }
+export async function jump(i) { player?.playVideoAt?.(i); return current; }
 export function changeVolume(d) { savePrefs({ musicVolume: Math.max(5, Math.min(100, volume() + d)) }); applyVolume(); publish(); return volume(); }
 export const active = () => mode === 'playing' || mode === 'loading';
-export const current = () => queue[index] || null;
+export const nowPlaying = () => (current ? { title: info.title || current.name, channel: info.channel, playlist: current.name } : null);
 
-// ------------------------------------------------------------ playlists (kept on this headset)
+// ------------------------------------------------------------ your playlists (links, kept on this headset)
 function loadPl() { try { return JSON.parse(localStorage.getItem(PL_KEY) || '{}'); } catch { return {}; } }
-export function playlists() { return Object.entries(loadPl()).map(([name, p]) => ({ name, songs: p.songs, created: p.created })).sort((a, b) => b.created - a.created); }
-export function savePlaylist(name, songs) {
-  const all = loadPl();
-  all[name] = { songs, created: Date.now() };
-  localStorage.setItem(PL_KEY, JSON.stringify(all));
-  set({ playlists: playlists() });
+function savePl(all) { localStorage.setItem(PL_KEY, JSON.stringify(all)); set({ playlists: playlists() }); }
+export function playlists() {
+  return Object.entries(loadPl()).map(([name, p]) => ({ name, list: p.list, video: p.video, created: p.created })).sort((a, b) => b.created - a.created);
 }
-export function removePlaylist(name) { const all = loadPl(); delete all[name]; localStorage.setItem(PL_KEY, JSON.stringify(all)); set({ playlists: playlists() }); }
+export function addPlaylist(name, ref) {
+  const all = loadPl();
+  all[name] = { ...ref, created: Date.now() };
+  savePl(all);
+}
+export function removePlaylist(name) { const all = loadPl(); delete all[name]; savePl(all); }
 export function findPlaylist(name) {
-  const n = String(name || '').toLowerCase().replace(/\b(my|the|playlist|songs?|music)\b/g, '').replace(/\s+/g, ' ').trim();
+  const n = String(name || '').toLowerCase().replace(/\b(my|the|playlist|songs?|music|some|a)\b/g, '').replace(/\s+/g, ' ').trim();
   const all = playlists();
   if (!n) return all[0] || null;
   return all.find((p) => p.name.toLowerCase() === n) || all.find((p) => p.name.toLowerCase().includes(n) || n.includes(p.name.toLowerCase())) || null;
+}
+try { localStorage.removeItem('bytestein.playlists'); } catch { /* old song-list playlists needed a YouTube key */ }
+
+/** A playlist link opened as …/bytestein/#playlist=<link>&name=<name> is added (handy for links from a phone). */
+export function addFromHash() {
+  const m = location.hash.match(/^#playlist=([^&]+)(?:&name=(.+))?$/);
+  if (!m) return null;
+  const ref = parseLink(decodeURIComponent(m[1]));
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!ref) return null;
+  const name = decodeURIComponent(m[2] || '') || `Playlist ${playlists().length + 1}`;
+  addPlaylist(name, ref);
+  return name;
 }
 
 // ------------------------------------------------------------ what you say
@@ -170,8 +170,8 @@ const TAIL = /(?:\s+(?:for me|please|now|on youtube|right now))+[.!?]*$/i;
 /** Music commands, recognised instantly (no AI round trip). Returns null when it isn't about music. */
 export function parse(command) {
   const c = command.trim().replace(/[.!?]+$/, '').replace(POLITE, '').replace(TAIL, '').trim();
-  const has = !!queue[index];
-  if (/\b(?:make|create|build|give|put together|generate)\b.*\bplaylist\b/i.test(c)) return { kind: 'make', about: c };
+  const has = !!current;
+  if (/\b(?:add|save|import|make|create|build|give|put together|generate|new)\b.*\bplaylist\b/i.test(c)) return { kind: 'add' };
   if (/^(?:show|open)\s+(?:me\s+)?(?:my\s+)?(?:playlists?|music|the music player)$/i.test(c) || /^(?:what are )?my playlists$/i.test(c)) return { kind: 'show' };
   if (/^(?:what(?:'s| is)\s+(?:this\s+song|playing|the\s+song|this)|what song is (?:this|playing)|who sings (?:this|it)|what(?:'s| is) the name of this song)$/i.test(c)) return { kind: 'now' };
   if (/^(?:volume up|louder|turn (?:it|the music|the volume) up|increase (?:the )?volume|make it louder)$/i.test(c)) return { kind: 'vol', d: 15 };
@@ -184,7 +184,8 @@ export function parse(command) {
   if (/^(?:next|skip|next (?:song|track|one)|skip (?:this|it|this song|the song|this one)|play the next (?:song|one))$/i.test(c)) return has ? { kind: 'next' } : null;
   if (/^(?:previous|go back|back|previous (?:song|track|one)|last song|play the (?:previous|last) (?:song|one))$/i.test(c)) return has ? { kind: 'prev' } : null;
   let m = c.match(/^(?:play|put on|start|shuffle)\s+(?:my\s+)?(?:the\s+)?(.+?)\s+playlist$/i);
-  if (m) return { kind: 'playlist', name: m[1] };
+  if (m) return { kind: 'playlist', name: m[1], shuffle: /^shuffle/i.test(c) };
+  if (/^(?:shuffle|play|put on)\s+(?:some\s+|my\s+)?(?:music|songs|my playlists?)$/i.test(c)) return { kind: 'playlist', name: '', shuffle: /^shuffle/i.test(c) };
   m = c.match(/^(?:play|put on)\s+(?:me\s+)?(?:the\s+song\s+|the\s+track\s+|a\s+song\s+called\s+|the\s+song\s+called\s+)?(.+)$/i);
   if (m && !/^(?:a game|games?|with|along|it cool|dead)\b/i.test(m[1])) return { kind: 'play', q: m[1].replace(/^some\s+/i, '').replace(/\s+by\s+/i, ' ') || 'music' };
   return null;

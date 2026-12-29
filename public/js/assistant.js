@@ -7,7 +7,7 @@ import * as todos from './todos.js';
 import * as music from './music.js';
 import * as calendar from './calendar.js';
 import * as lock from './voicelock.js';
-import { songList, keys as localKeys } from './local.js';
+import { keys as localKeys } from './local.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
 const W = '(?:(?:byte|bite|bight|bye|by|buy)[\\s-]*(?:stein|steen|stine|styne|stain|dine|tine|dein)|bytestein|bitestein|bytesdine|byte|bite|bight|bytes)';
@@ -51,7 +51,7 @@ export class Assistant {
     if (state.sleep) {
       if (RE.morning.test(text)) return this.goodMorning(text);
       // music you fall asleep to can still be paused, stopped or turned down: "Byte, stop the music"
-      if (music.current() && (RE.wakeStart.test(text) || RE.wakeEnd.test(text))) {
+      if (music.nowPlaying() && (RE.wakeStart.test(text) || RE.wakeEnd.test(text))) {
         const c = music.parse(text.replace(RE.wakeStart, '').replace(RE.wakeEnd, '').trim());
         if (c && ['pause', 'stop', 'vol', 'resume', 'next'].includes(c.kind)) await this.musicCommand(text.replace(RE.wakeStart, '').replace(RE.wakeEnd, '').trim());
       }
@@ -105,45 +105,31 @@ export class Assistant {
         case 'next': { const e = await music.next(); if (!e) await say('That was the last song.'); return true; }
         case 'prev': await music.prev(); return true;
         case 'vol': { const v = music.changeVolume(c.d); this.status(`MUSIC VOLUME ${v}%`, 2500); return true; }
-        case 'now': { const m = music.current(); await say(m ? `This is ${m.title}${m.channel ? ', from ' + m.channel : ''}.` : 'Nothing is playing right now.'); return true; }
+        case 'now': { const m = music.nowPlaying(); await say(m ? `This is ${m.title}${m.channel ? ', from ' + m.channel : ''}.` : 'Nothing is playing right now.'); return true; }
         case 'show': this.ui.openWindow('music'); return true;
-        case 'playlist': {
-          const pl = music.findPlaylist(c.name);
-          if (!pl) {
-            // no saved playlist by that name: treat it as a request ("play a workout playlist")
-            return this.makePlaylist(`${c.name} playlist`, say, fail);
-          }
+        case 'add': {
           this.ui.openWindow('music');
-          const first = music.playSongs(pl.songs, pl.name);
-          await say(`Playing your ${pl.name} playlist, ${this.title}.`);
-          await first;
+          await say(state.xr.active
+            ? `Copy a YouTube playlist link, then tap Paste link in Music, ${this.title}. Or add it from the page outside mixed reality.`
+            : `Tap Add playlist and paste a YouTube playlist link, ${this.title}.`);
           return true;
         }
-        case 'make': return this.makePlaylist(c.about, say, fail);
-        case 'play': {
-          const playing = music.play(c.q);
-          this.status('FINDING ' + c.q.toUpperCase(), 4000);
-          const e = await playing;
-          if (e) this.caption(`Playing ${e.title}`);
+        case 'playlist': case 'play': {
+          const pl = music.findPlaylist(c.kind === 'play' ? c.q : c.name);
+          if (!pl) {
+            this.ui.openWindow('music');
+            await say(music.playlists().length
+              ? `I don't have a playlist called ${c.kind === 'play' ? c.q : c.name}, ${this.title}. Your playlists are ${music.playlists().slice(0, 4).map((x) => x.name).join(', ')}.`
+              : `I play your YouTube playlists, ${this.title}. Add one in Music with a playlist link, then say play my playlist.`);
+            return true;
+          }
+          await music.playPlaylist(pl, { shuffle: !!c.shuffle });
+          await say(`${c.shuffle ? 'Shuffling' : 'Playing'} ${pl.name}, ${this.title}.`);
           return true;
         }
       }
     } catch (e) { await fail(e); return true; }
     return false;
-  }
-
-  async makePlaylist(request, say, fail) {
-    if (!localKeys().gemini) { await say(`I need my Gemini key to make playlists, ${this.title}.`); return true; }
-    set({ assistant: 'thinking' });
-    const r = await songList(request);
-    set({ assistant: state.sleep ? 'sleep' : 'listening' });
-    if (r.error) { await say(`${r.error}, ${this.title}.`); return true; }
-    music.savePlaylist(r.name, r.songs);
-    this.ui.openWindow('music');
-    const started = music.playSongs(r.songs, r.name).catch(fail);
-    await say(`Here's your ${r.name} playlist, ${this.title}: ${r.songs.length} songs, starting with ${r.songs[0].replace(' - ', "'s ")}.`);
-    await started;
-    return true;
   }
 
   /** Immersive places: "take me to Tokyo", "another view", "where am I?", "take me home". */
