@@ -241,7 +241,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, controllers, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -833,7 +833,7 @@ function frame(t, xrFrame) {
   // headset float
   if (headset.userData.base) {
     headset.position.y = headset.userData.base.y + Math.sin(time * 0.9) * 0.008;
-    headset.rotation.y = -0.95 + Math.sin(time * 0.35) * 0.12;
+    headset.rotation.y = -0.8 + Math.sin(time * 0.35) * 0.08; // front turned toward you, as in the reference
   }
 
   // window open: sphere recedes
