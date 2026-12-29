@@ -200,6 +200,7 @@ function start() {
 
   const actions = {
     travel: (cmd, place) => travel(cmd, place),
+    showMap: () => showMap(),
     toggleMic: () => toggleMic(),
     togglePassthrough: () => (state.xr.active ? renderer.xr.getSession()?.end() : enterXR()),
     openWindow: (id, params) => openWindow(id, params),
@@ -241,6 +242,9 @@ function start() {
   assistant = new Assistant({ voice, ui: {
     showCard: (c) => windows.showCard(c),
     travel: (cmd, place) => travel(cmd, place),
+    showMap: (z) => showMap(z),
+    mapOpen: () => windows.view === 'map',
+    mapZoom: (d) => windows.map.zoomBy(d),
     // by voice a window always opens (or stays open); only the nav buttons toggle
     openWindow: (id, params = {}) => (windows.view === id ? windows.open(id, { ...windows.params, ...params }) : openWindow(id, params)),
     closeWindow: () => windows.close(),
@@ -271,7 +275,8 @@ function start() {
   on('weather', () => dirty('screen'));
   on('tz', () => { dirty('clock', 'screen'); applyTheme(); }); // the clock follows your location's time zone
   on('voiceLock', (v) => { if (windows.view === 'settings') windows.refresh(); if (v?.status === 'rejected' && !prefs.voiceOnly) assistant.caption('That didn’t sound like you, so I ignored it.'); });
-  on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon); });
+  on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon);
+    windows.map.setMe(L && !L.error ? L.lat : null, L?.lon, L?.accuracy); if (windows.view === 'map') windows.refresh(); });
   on('messages', () => dirty('messages'));
   on('todos', () => { dirty('messages'); if (windows.view === 'todos') windows.refresh(); });
   on('music', (m) => { panels.nowplaying.mesh.visible = !!m && !state.sleep; dirty('nowplaying'); if (windows.view === 'music') windows.refresh(); });
@@ -446,6 +451,15 @@ async function travel(cmd, place) {
   return showView(0);
 }
 
+/** Open the Map and fly from the whole world down to where you are. */
+function showMap(zoom = 17) {
+  const L = state.location;
+  if (L && !L.error) windows.map.setMe(L.lat, L.lon, L.accuracy);
+  windows.map.zoom = 3; // start from the whole world every time
+  if (windows.view !== 'map') windows.open('map'); else windows.refresh();
+  windows.map.flyToMe(zoom);
+}
+
 // ------------------------------------------------------------------ windows / actions
 function openWindow(id, params = {}) {
   if (state.travel && id !== 'card') travel('home'); // a window brings you back to the dashboard first
@@ -458,6 +472,7 @@ function openWindow(id, params = {}) {
 function runAction(a) {
   switch (a.action || a.type) {
     case 'travel': return assistant.travelTo(a.place, { speak: false });
+    case 'show_map': return showMap();
     case 'open_view': return windows.open(a.view, a.day ? { day: a.day } : {});
     case 'theme_dark': savePrefs({ theme: 'dark' }); return applyTheme();
     case 'theme_light': savePrefs({ theme: 'light' }); return applyTheme();
@@ -956,6 +971,7 @@ function frame(t, xrFrame) {
   for (const p of Object.values(panels)) if (p.dirty) p.redraw(T);
   if (windows.panel.dirty && windows.view) windows.panel.redraw(T);
   if (windows.wx.mesh.visible) windows.wx.update(dt, windows.panel.material.opacity);
+  if (windows.map.mesh.visible) windows.map.update(dt, windows.panel.material.opacity);
   renderer.render(scene, camera);
 }
 
