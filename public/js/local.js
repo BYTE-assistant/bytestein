@@ -22,7 +22,26 @@ const uid = () => Math.random().toString(36).slice(2, 12);
 const nowIso = () => new Date().toISOString();
 
 export function keys() { const { groq, brain, chatModel, visionModel, sttModel, ...k } = load(KEYS, {}); return { ...DEFAULTS, ...k }; } // old Groq settings are ignored
-export function saveKeys(k) { save(KEYS, { ...keys(), ...k }); } // rewriting drops any old Groq key
+export function saveKeys(k) { save(KEYS, { ...keys(), ...k }); backupKeys(); } // rewriting drops any old Groq key
+
+// The keys are kept in two places in this browser (plus a request that it never clears them), so they stay saved
+// for good: if one place is wiped, they come back from the other.
+function keyDb() {
+  return new Promise((ok, no) => { const r = indexedDB.open('bytestein-keys', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+}
+async function backupKeys() {
+  try { const db = await keyDb(); db.transaction('k', 'readwrite').objectStore('k').put(load(KEYS, {}), 'keys'); } catch { /* no IndexedDB */ }
+  try { await navigator.storage?.persist?.(); } catch { /* not offered */ }
+}
+/** At start: bring the keys back if this browser lost one copy, and keep both copies in step. */
+export async function restoreKeys() {
+  try {
+    const db = await keyDb();
+    const saved = await new Promise((ok) => { const g = db.transaction('k').objectStore('k').get('keys'); g.onsuccess = () => ok(g.result); g.onerror = () => ok(null); });
+    if (saved?.gemini && !keys().gemini) save(KEYS, { ...saved, ...load(KEYS, {}), gemini: saved.gemini, fish: load(KEYS, {}).fish || saved.fish, voice: load(KEYS, {}).voice || saved.voice });
+  } catch { /* no IndexedDB */ }
+  if (keys().gemini) backupKeys();
+}
 export const ready = () => !!keys().gemini;
 /** Gemini is the whole brain: thinking, hearing, eyes and images. */
 export const brainName = () => 'gemini';

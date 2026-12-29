@@ -12,7 +12,7 @@ import { Voice } from './voice.js';
 import { Assistant } from './assistant.js';
 import { state, set, prefs, savePrefs, on } from './state.js';
 import { get, post, getKey, setKey, ApiError, setLocalMode } from './api.js';
-import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash } from './local.js';
+import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash, restoreKeys } from './local.js';
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
 import { initToday } from './today.js';
 import { wall } from './time.js';
@@ -42,6 +42,7 @@ async function ensurePaired() {
         // No BYTESTEIN server (e.g. opened from GitHub Pages): the headset does the server's work itself.
         setLocalMode(true);
         takeSetupFromHash();
+        await restoreKeys(); // keys saved earlier come back even if the browser cleared one copy
         set({ local: true });
         if (!localReady()) { $('boot').classList.add('gone'); await askKeys(); }
         set({ caps: await get('/api/capabilities') });
