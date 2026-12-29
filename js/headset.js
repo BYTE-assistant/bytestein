@@ -87,24 +87,43 @@ function shadowTex() {
   return new THREE.CanvasTexture(c);
 }
 
-/** The floating headset: the user's own reference photo, cut out, so it looks exactly like it. */
-export function buildHeadset() {
+/**
+ * The floating headset. From the front it is the user's own reference photo (cut out), so it looks exactly like it;
+ * as it turns, the photo fades into a 3D model shaped and tinted to match, so it can spin a full 360 degrees.
+ * Call setAngle(theta) every frame; theta = PHOTO_ANGLE is the photo's pose.
+ */
+export const PHOTO_ANGLE = -0.8;
+export function buildHeadset(renderer) {
   const root = new THREE.Group();
-  const W = 1.5, H = W * 575 / 807; // the photo's proportions
+  const spin = new THREE.Group();
+  const model = buildHeadsetModel(renderer);
+  model.rotation.y = 0; // the turn is set by setAngle
+  spin.add(model);
+  root.add(spin);
+  const W = 1.38, H = W * 575 / 807; // the photo's proportions, sized to sit on the 3D model
   const tex = new THREE.TextureLoader().load(new URL('../assets/headset.png', import.meta.url).href);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
-  const img = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
-  img.renderOrder = 2;
-  root.add(img);
-  if (typeof document !== 'undefined') { // soft shadow underneath so it floats in the room
-    const sh = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.9, 0.22), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, opacity: 0.45, toneMapped: false }));
-    sh.position.set(0.02, -H / 2 - 0.06, -0.01);
-    sh.renderOrder = 1;
-    root.add(sh);
-  }
+  const photoMat = new THREE.MeshBasicMaterial({ map: tex, color: 0xf0f0f0, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
+  const photo = new THREE.Mesh(new THREE.PlaneGeometry(W, H), photoMat);
+  photo.position.set(PHOTO_OFFSET.x, PHOTO_OFFSET.y, 0.6);
+  photo.renderOrder = 5;
+  root.add(photo);
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  root.userData.photoMat = photoMat; root.userData.spin = spin; root.userData.photo = photo;
+  root.userData.setAngle = (theta) => {
+    spin.rotation.y = theta;
+    let d = (theta - PHOTO_ANGLE) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2;
+    const a = 1 - smooth(0.12, 0.42, Math.abs(d)); // the photo near its own angle, the model everywhere else
+    photoMat.opacity = a;
+    photo.visible = a > 0.01;
+    spin.visible = a < 0.98;
+  };
+  root.userData.setAngle(PHOTO_ANGLE);
   return root;
 }
+const PHOTO_OFFSET = { x: -0.2, y: 0.12 };
 
 /** The earlier 3D model built from shapes (kept for reference, no longer shown). */
 export function buildHeadsetModel(renderer) {
@@ -116,17 +135,17 @@ export function buildHeadsetModel(renderer) {
   const isDom = typeof document !== 'undefined';
   const grainMap = isDom ? grain() : null, weaveMap = isDom ? weave() : null;
   // off-white matte plastic with a light clearcoat, like the real shell (pure white looks like a cartoon)
-  const white = new THREE.MeshPhysicalMaterial({ color: 0xc4c5c7, roughness: 0.55, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.35,
+  const white = new THREE.MeshPhysicalMaterial({ color: 0x9c9ea1, roughness: 0.55, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.35,
     bumpMap: grainMap, bumpScale: 0.12, envMap, envMapIntensity: 0.85 });
   // dark knit face cushion and light-grey knit strap, with a soft fabric sheen
   const fabric = new THREE.MeshPhysicalMaterial({ color: 0x6a6d72, roughness: 0.95, sheen: 0.6, sheenColor: new THREE.Color(0x9a9da3), sheenRoughness: 0.8,
     bumpMap: weaveMap, bumpScale: 0.6, envMap, envMapIntensity: 0.45 });
   // light-grey front plate inside the white rim (as in the photo)
-  const plateMat = new THREE.MeshPhysicalMaterial({ color: 0xa9aaad, roughness: 0.4, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.3,
+  const plateMat = new THREE.MeshPhysicalMaterial({ color: 0x8a8c90, roughness: 0.4, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.3,
     bumpMap: grainMap, bumpScale: 0.08, envMap, envMapIntensity: 1.0 });
   // wide white straps (top strap and side straps), soft matte
-  const bandMat = new THREE.MeshPhysicalMaterial({ color: 0xc8c9cb, roughness: 0.62, clearcoat: 0.2, side: THREE.DoubleSide, envMap, envMapIntensity: 0.9 });
-  const strapMat = new THREE.MeshPhysicalMaterial({ color: 0x9fa2a7, roughness: 0.9, sheen: 0.5, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.7,
+  const bandMat = new THREE.MeshPhysicalMaterial({ color: 0x96989b, roughness: 0.62, clearcoat: 0.2, side: THREE.DoubleSide, envMap, envMapIntensity: 0.9 });
+  const strapMat = new THREE.MeshPhysicalMaterial({ color: 0x86898d, roughness: 0.9, sheen: 0.5, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.7,
     bumpMap: weaveMap, bumpScale: 0.5, side: THREE.DoubleSide, envMap, envMapIntensity: 0.5 });
   const gap = new THREE.MeshStandardMaterial({ color: 0x141517, roughness: 0.7, envMap, envMapIntensity: 0.3 });
 
