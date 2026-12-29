@@ -21,6 +21,7 @@ function loadPrefs() {
   let p;
   try { p = { ...defaults, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { p = { ...defaults }; }
   if ((p.layoutV || 0) < 4) { p.followMe = true; p.moved = {}; p.layoutV = 4; } // follows you; panels moved by accident go back
+  if (p.layoutV < 5) { p.moved = {}; p.layoutV = 5; } // panels picked up by a resting hand go back to the picture's layout
   return p;
 }
 

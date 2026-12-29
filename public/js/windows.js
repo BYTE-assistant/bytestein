@@ -839,16 +839,18 @@ export class Windows {
     y += 46;
     const pls = M.playlists();
     if (!pls.length) y = this.para(ctx, T, p, 'No playlists yet. In YouTube or YouTube Music, open a playlist, tap Share → Copy link, then tap Paste link here (or Add playlist outside mixed reality). The playlist must be Public or Unlisted.', y, { size: 12 });
-    pls.slice(0, 7).forEach((pl) => {
-      y = this.row(ctx, T, p, 'pl-' + pl.name, y, { iconName: 'list-music', title: pl.name, subtitle: pl.list ? 'YouTube playlist' : 'YouTube video', h: 42,
+    pls.forEach((pl) => {
+      y = this.row(ctx, T, p, 'pl-' + pl.name, y, { iconName: 'list-music', title: pl.name, subtitle: pl.videos ? `${pl.videos.length} songs${pl.builtIn ? ' · ready-made' : ''}` : pl.list ? `YouTube playlist${pl.builtIn ? ' · ready-made' : ''}` : 'YouTube video', h: 42,
         onClick: () => M.playPlaylist(pl).catch((e) => this.h.assistant.caption(e.message)) });
       const sh = p.region('pls-' + pl.name, p.w - 96, y - 40, 32, 32, () => M.playPlaylist(pl, { shuffle: true }).catch((e) => this.h.assistant.caption(e.message)));
       icon(ctx, 'shuffle', p.w - 90, y - 33, 20, sh ? T.text : T.textFaint, 1.7);
-      const dh = p.region('pld-' + pl.name, p.w - 58, y - 40, 32, 32, () => this.h.confirmLocal(`Remove the playlist “${pl.name}”?`, () => M.removePlaylist(pl.name)));
-      icon(ctx, 'trash-2', p.w - 52, y - 33, 20, dh ? T.bad : T.textFaint, 1.7);
+      if (!pl.builtIn) { // ready-made playlists stay
+        const dh = p.region('pld-' + pl.name, p.w - 58, y - 40, 32, 32, () => this.h.confirmLocal(`Remove the playlist “${pl.name}”?`, () => M.removePlaylist(pl.name)));
+        icon(ctx, 'trash-2', p.w - 52, y - 33, 20, dh ? T.bad : T.textFaint, 1.7);
+      }
     });
     y += 4;
-    return this.para(ctx, T, p, 'By voice: “play my gym playlist”, “shuffle my music”, “pause”, “next”, “louder”, “what song is this?”. While music plays, start with “Byte”. No YouTube key needed.', y, { size: 11.5 });
+    return this.para(ctx, T, p, 'By voice: “play latmiyas”, “play demon slayer”, “play focus music”, “shuffle anime songs”, “pause”, “next”, “louder”, “what song is this?”. While music plays, start with “Byte”. No YouTube key needed.', y, { size: 11.5 });
   }
 
   // ------------------------------------------------------------ Today's to-do list

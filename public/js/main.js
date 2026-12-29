@@ -179,8 +179,8 @@ function start() {
   renderer.xr.setReferenceSpaceType('local-floor');
   // Slightly sharper text in the headset (10% above native resolution) while leaving GPU headroom for 90 Hz.
   // Foveation stays low because most panels sit toward the edges of the view, where strong foveation blurs them.
-  renderer.xr.setFramebufferScaleFactor(1.25); // sharper text in the headset; panels are cheap to draw
-  renderer.xr.setFoveation(0.15);
+  renderer.xr.setFramebufferScaleFactor(1.0); // the Quest's own resolution: smooth; text is drawn at 3× so it stays sharp
+  renderer.xr.setFoveation(0.5); // render the edges of your view a little lighter (you don't look there)
   $('stage').appendChild(renderer.domElement);
 
   scene = new THREE.Scene();
@@ -492,6 +492,7 @@ function runAction(a) {
     case 'open_messages': return windows.open('messages');
     case 'close_window': return windows.close();
     case 'recenter': return recenter();
+    case 'reset_layout': resetLayout(); return recenter();
     case 'lock': return setLocked(true);
     case 'unlock': return setLocked(false);
     case 'open_calendar': return windows.open('calendar');
@@ -718,7 +719,7 @@ async function setupXR() {
     c.addEventListener('squeezeend', () => {
       const sq = c.userData.squeeze; c.userData.squeeze = null;
       if (c.userData.grab) return grabEnd(c);
-      if (sq && !sq.panel && performance.now() - sq.t < 600) grabStart(c); // quick squeeze on empty space: recenter
+      if (sq && !sq.panel && performance.now() - sq.t < 600 && !(c.userData.source?.hand && !prefs.followMe)) grabStart(c); // quick squeeze on empty space: recenter (a hand making a fist never moves a locked dashboard)
     });
     c.addEventListener('connected', (e) => { c.userData.source = e.data; });
     c.addEventListener('disconnected', () => { c.userData.source = null; });
@@ -752,7 +753,7 @@ function onSessionStart() {
   // Quest Browser runs WebXR at 72 Hz by default; Quest 3 and 3S can do 90 Hz, which looks much smoother.
   // (120 Hz is possible too, but costs a lot more battery and GPU headroom.)
   const rates = s.supportedFrameRates ? [...s.supportedFrameRates] : [];
-  const best = rates.filter((r) => r <= 90).sort((x, y) => y - x)[0];
+  const best = rates.filter((r) => r <= 72).sort((x, y) => y - x)[0] || rates[0]; // 72 Hz: steady, with headroom, instead of dropping frames at 90
   if (best && s.updateTargetFrameRate) s.updateTargetFrameRate(best).catch(() => {});
   document.body.classList.add('in-xr');
   scene.background = null;
@@ -766,7 +767,7 @@ function onSessionStart() {
   s.addEventListener('visibilitychange', () => {
     set({ xr: { ...state.xr, visibility: s.visibilityState } });
     reviveAudio();
-    if (s.visibilityState === 'visible') needsRecenter = true;
+    if (s.visibilityState === 'visible' && prefs.followMe) needsRecenter = true; // locked: it stays exactly where you left it
   });
   // Quest resets the tracking origin after a recenter or a new boundary; follow it instead of leaving the dashboard behind.
   renderer.xr.getReferenceSpace()?.addEventListener?.('reset', () => { needsRecenter = true; });
@@ -976,7 +977,7 @@ function frame(t, xrFrame) {
           if (c.userData.pinchScroll > 0.015) { c.userData.pinchHold = null; windows.scrollBy(dy * 1800); }
         }
         const ph = c.userData.pinchHold;
-        if (c.userData.pinched && ph && !c.userData.grab && performance.now() - ph.t > 450) { c.userData.pinchHold = null; if (hit?.panel === ph.panel) grabStart(c); }
+        if (c.userData.pinched && ph && !c.userData.grab && performance.now() - ph.t > 1000) { c.userData.pinchHold = null; if (hit?.panel === ph.panel) grabStart(c); }
         c.userData.dot.scale.setScalar(c.userData.pinched ? 0.6 : 1); // the dot shrinks while you pinch
       }
       if (src.hand && tip) hands.push({ pos: new THREE.Vector3().setFromMatrixPosition(tip.matrixWorld), strength: 1 });

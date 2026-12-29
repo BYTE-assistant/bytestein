@@ -6,6 +6,7 @@ import { openCommand, findApp } from './apps.js';
 import * as todos from './todos.js';
 import * as music from './music.js';
 import * as calendar from './calendar.js';
+import * as timers from './timers.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys } from './local.js';
 
@@ -79,6 +80,7 @@ export class Assistant {
     }
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
     if (await this.slidesCommand(command)) return; // editing a presentation: "next slide", "add a point …"
+    if (await this.timerCommand(command)) return; // "set a timer for 10 minutes"
     if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
     if (await this.musicCommand(command)) return; // instant: no AI round trip (except making a playlist)
     if (await this.todoCommand(command)) return; // instant: no AI round trip
@@ -126,7 +128,7 @@ export class Assistant {
               : `I play your YouTube playlists, ${this.title}. Add one in Music with a playlist link, then say play my playlist.`);
             return true;
           }
-          await music.playPlaylist(pl, { shuffle: !!c.shuffle });
+          await music.playPlaylist(pl, { shuffle: !!c.shuffle || pl.name === 'Anime mix' });
           await say(`${c.shuffle ? 'Shuffling' : 'Playing'} ${pl.name}, ${this.title}.`);
           return true;
         }
@@ -171,11 +173,28 @@ export class Assistant {
     return true;
   }
 
+  async timerCommand(command) {
+    const t = timers.parse(command.replace(/^(hey |ok )?(byte ?stein|byte)[,\s]*/i, ''));
+    if (!t) return false;
+    this.caption(command, 'user');
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    if (t.kind === 'ask') { await say(`For how long, ${this.title}?`); return true; }
+    if (t.kind === 'set') { timers.add(t.seconds, t.label); await say(`Timer set for ${timers.spoken(t.seconds)}${t.label ? ` for ${t.label}` : ''}, ${this.title}.`); return true; }
+    if (t.kind === 'cancel') { const n = timers.cancel(t.label); await say(n ? `Timer cancelled, ${this.title}.` : `There's no timer running, ${this.title}.`); return true; }
+    const list = timers.all();
+    await say(list.length ? list.map((x) => `${timers.spoken((x.end - Date.now()) / 1000)} left${x.label ? ` on ${x.label}` : ''}`).join(', and ') + '.' : `There's no timer running, ${this.title}.`);
+    return true;
+  }
+
   async lockCommand(command) {
     const c = command.toLowerCase().replace(/[.!?,]+/g, '').replace(/^(hey |ok |okay )?(byte ?stein|byte|bite|bight)\s*/, '').replace(/\s*please$/, '').trim();
     if (/\bvoice\b/.test(c)) return false; // "voice lock" is something else (Settings → Voice)
     const lockIt = /^(lock|lock it|lock up|lock this|lock that|lock here|stay|stay there|stay here|don'?t move|stop following( me)?|lock (the )?mode)$|\b(go (in|into|to|on) (lock|log|lot|lok|look) mode|(lock|log|lot|lok) mode( on)?|stop following me|don'?t follow me|keep it (here|there|in place)|turn on lock mode|lock (it|the (screen|dashboard|panels?|display|view|interface)|everything|the layout)( here| in place| there)?|lock in place|stay (here|there|put|in place)|freeze (the )?(dashboard|screen))\b/.test(c);
     const unlock = /^(unlock|unlocked|follow|follow me)$|\b(un ?lock|unlock(ed)?|exit (lock|log|lot) mode|(lock|log|lot) mode off|come with me|start following( me)?|unlock( it| the (screen|dashboard|panels?))?|exit lock mode|leave lock mode|lock mode off|turn off lock mode|stop lock mode|follow me( again)?)\b/.test(c);
+    if (/\b(reset|fix|restore|tidy|clean up|put back|arrange)\b.*\b(layout|panels?|dashboard|screens?|everything)\b|\bput (the |all the )?panels back\b/.test(c)) {
+      this.caption(command, 'user'); this.ui.runAction({ action: 'reset_layout' });
+      const m = `Everything is back in its place, ${this.title}.`; this.caption(m); await this.voice.speak(m); return true;
+    }
     if (!lockIt && !unlock) return false;
     this.caption(command, 'user');
     const on = unlock ? false : true;
@@ -583,6 +602,15 @@ export class Assistant {
       }
     };
     events();
+    const ringTimers = async () => {
+      for (const tm of timers.due()) { // a timer finished: ring, show and say it, even in sleep
+        calendar.chime(); setTimeout(() => calendar.chime(), 900);
+        const msg = `Time's up, ${this.title}${tm.label ? `: ${tm.label}` : ''}! ${timers.spoken(tm.seconds)} have passed.`;
+        this.ui.showCard({ title: "Time's up", body: (tm.label ? tm.label + ' · ' : '') + timers.spoken(tm.seconds) });
+        this.caption(msg); await this.voice.speak(msg);
+      }
+    };
+    setInterval(ringTimers, 1000); // timers ring on the second
     setInterval(events, 20000);
     setInterval(reminders, 30000);
     setInterval(messages, 120000);
