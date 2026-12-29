@@ -4,7 +4,7 @@ import { api } from './api.js';
 import * as music from './music.js';
 import * as lock from './voicelock.js';
 
-const PREROLL_S = 0.35, END_SILENCE_S = 0.75, MAX_UTTER_S = 20, MIN_SPEECH_S = 0.35;
+const PREROLL_S = 0.35, END_SILENCE_S = 0.6, MAX_UTTER_S = 20, MIN_SPEECH_S = 0.35;
 
 export class Voice {
   constructor({ onUtterance, onBargeIn }) {

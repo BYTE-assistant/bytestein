@@ -17,6 +17,7 @@ export function cancel(label) {
   save(keep);
   return t.length - keep.length;
 }
+export function cancelId(id) { save(load().filter((x) => x.id !== id)); }
 /** Timers that just finished (each is returned once). */
 export function due(now = Date.now()) {
   const t = load(), done = t.filter((x) => x.end <= now);

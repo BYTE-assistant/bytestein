@@ -179,7 +179,7 @@ export class Assistant {
     this.caption(command, 'user');
     const say = async (m) => { this.caption(m); await this.voice.speak(m); };
     if (t.kind === 'ask') { await say(`For how long, ${this.title}?`); return true; }
-    if (t.kind === 'set') { timers.add(t.seconds, t.label); await say(`Timer set for ${timers.spoken(t.seconds)}${t.label ? ` for ${t.label}` : ''}, ${this.title}.`); return true; }
+    if (t.kind === 'set') { timers.add(t.seconds, t.label); this.ui.openWindow('timers'); await say(`Timer set for ${timers.spoken(t.seconds)}${t.label ? ` for ${t.label}` : ''}, ${this.title}.`); return true; }
     if (t.kind === 'cancel') { const n = timers.cancel(t.label); await say(n ? `Timer cancelled, ${this.title}.` : `There's no timer running, ${this.title}.`); return true; }
     const list = timers.all();
     await say(list.length ? list.map((x) => `${timers.spoken((x.end - Date.now()) / 1000)} left${x.label ? ` on ${x.label}` : ''}`).join(', and ') + '.' : `There's no timer running, ${this.title}.`);
