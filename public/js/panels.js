@@ -158,7 +158,7 @@ export function buildDashboard(actions) {
         const reset = U.requestsResetIn ? ` · full again in ${fmtDur(U.requestsResetIn)}` : '';
         text(ctx, `This minute: ${fmtK(U.tokensLeft)} of ${fmtK(U.tokensLimit)} tokens${reset}`, 33, 104, { size: 10.5, color: T.textDim, maxWidth: 283 });
       } else if (U?.counted) {
-        // headset-only mode: Groq doesn't show web pages its own count, so this is what this headset sent today
+        // headset-only mode: Gemini doesn't show web pages its own count, so this is what this headset sent today
         text(ctx, U.provider, R, 50, { size: 11.5, weight: 500, color: T.textFaint, align: 'right' });
         let x = 33;
         x += text(ctx, String(U.used), x, 75, { size: 17, weight: 700, color: T.text });

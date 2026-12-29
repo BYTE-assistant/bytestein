@@ -8,11 +8,16 @@
    only to Groq and Fish Audio. Change or remove them any time in **Settings → Keys**.
 3. Allow the microphone and location, press **Enter Mixed Reality**, and say **"Good morning, Bytestein."**
 
-**Gemini as the brain.** Add a Gemini API key (from aistudio.google.com, it starts with `AIza` or `AQ.`)
-in the keys form or **Settings → Keys → Edit keys**. Gemini (Flash-Lite) then thinks and hears you (speech to text);
-Groq is only the eyes ("what's in front of me?") and looks things up on the web for Gemini, because Google Search
-isn't part of Gemini's free plan. Nothing answers in Gemini's place: if it's busy, BYTESTEIN retries once, then says so.
-**Settings → Keys → Brain** switches between Gemini and Groq.
+**Gemini is the whole brain.** Add your Gemini API key (from aistudio.google.com, it starts with `AIza` or `AQ.`)
+in the keys form or **Settings → Keys → Edit keys**. Gemini (Flash-Lite) thinks, hears you (speech to text), sees through
+the camera and makes pictures. No Groq key is needed. Facts are looked up on Wikipedia, because Google Search isn't part
+of Gemini's free plan. Making pictures needs billing turned on for the Google key; until then BYTESTEIN says so.
+If Gemini is busy, BYTESTEIN retries once, then says so.
+
+**Only my voice (voice lock).** Settings → Voice → **Set up my voice**: read the five sentences aloud somewhere quiet.
+From then on BYTESTEIN only answers that voice, including "Good morning, Bytestein". A speaker-recognition model
+(WavLM, about 95 MB, downloaded once from Hugging Face) runs on the headset; recordings never leave it. Strictness:
+Relaxed / Normal / Strict. **Forget my voice** deletes the voiceprint and turns the lock off.
 
 This runs the brain, hearing, voice, "what's in front of me?", PowerPoint, Word and Excel, memory, reminders
 and files on the headset. Gmail, Outlook, calendars, Canva, PDF reading and Excel charts need the server below,

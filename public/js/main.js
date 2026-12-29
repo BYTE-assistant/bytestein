@@ -16,6 +16,7 @@ import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash } f
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
 import { initToday } from './today.js';
 import { wall } from './time.js';
+import * as voiceLock from './voicelock.js';
 import * as todos from './todos.js';
 
 const $ = (id) => document.getElementById(id);
@@ -56,7 +57,7 @@ async function ensurePaired() {
 /** Headset-only mode: the keys form (2D view, where the Quest keyboard works). Resolves when saved or skipped. */
 function askKeys() {
   const k = localKeys();
-  $('kGroq').value = k.groq; $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice;
+  $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice;
   $('keysError').textContent = '';
   $('keysSetup').hidden = false;
   return new Promise((resolve) => {
@@ -64,12 +65,11 @@ function askKeys() {
     $('keysLater').onclick = done;
     $('keysForm').onsubmit = async (ev) => {
       ev.preventDefault();
-      const groq = $('kGroq').value.trim(), fish = $('kFish').value.trim(), voice = $('kVoice').value.trim().replace(/^.*fish\.audio\/(?:[a-z-]+\/)?m\//, '').replace(/[/?#].*$/, '');
+      const fish = $('kFish').value.trim(), voice = $('kVoice').value.trim().replace(/^.*fish\.audio\/(?:[a-z-]+\/)?m\//, '').replace(/[/?#].*$/, '');
       const gemini = $('kGemini').value.trim();
-      if (!groq && !gemini) { $('keysError').textContent = 'Add a Gemini key (the brain).'; return; }
-      if (groq && !groq.startsWith('gsk_')) { $('keysError').textContent = 'A Groq key starts with gsk_.'; return; }
+      if (!gemini) { $('keysError').textContent = 'Add your Gemini key (the brain).'; return; }
       if (gemini && !/^(AIza|AQ\.)/.test(gemini)) { $('keysError').textContent = 'A Gemini key starts with AIza or AQ.'; return; }
-      saveKeys({ groq, gemini, fish, voice });
+      saveKeys({ gemini, fish, voice });
       if (state.caps) set({ caps: await get('/api/capabilities') });
       done();
     };
@@ -243,6 +243,7 @@ function start() {
   // test hook for automated checks (only with ?debug in the address)
   if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, controllers, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
+  if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
   initLocation();
   initToday();
@@ -256,6 +257,7 @@ function start() {
   on('usage', () => dirty('screen'));
   on('weather', () => dirty('screen'));
   on('tz', () => { dirty('clock', 'screen'); applyTheme(); }); // the clock follows your location's time zone
+  on('voiceLock', (v) => { if (windows.view === 'settings') windows.refresh(); if (v?.status === 'rejected' && !prefs.voiceOnly) assistant.caption('That didn’t sound like you, so I ignored it.'); });
   on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon); });
   on('messages', () => dirty('messages'));
   on('todos', () => { dirty('messages'); if (windows.view === 'todos') windows.refresh(); });
@@ -306,11 +308,11 @@ function layout() {
   Object.values(panels).forEach((p) => p.layout(R, s, tilt));
   windows.panel.layout(xr ? (near ? R - 0.05 : R - 0.2) : Math.max(1.0, R - 0.3), s, tilt);
   const place = xr ? placementXR : placement;
-  const sp = LAYOUT.sphere, a = place(sp.cx, sp.cy, xr ? R : R * 1.2, s);
+  const sp = LAYOUT.sphere, a = place(sp.cx, sp.cy, R, s);
   sphere.group.position.copy(a.position);
-  sphere.group.scale.setScalar(sp.r * a.pxToM * (xr ? 1.06 : 0.94));
+  sphere.group.scale.setScalar(sp.r * a.pxToM); // the same size as in the picture, in the headset and on a screen
   sphere.group.lookAt(0, 0, 0);
-  const hs = LAYOUT.headset, b = place(hs.cx, hs.cy, xr ? R : R * 0.97, s);
+  const hs = LAYOUT.headset, b = place(hs.cx, hs.cy, R, s);
   headset.position.copy(b.position);
   headset.userData.base = b.position.clone();
   headset.scale.setScalar(hs.w * b.pxToM * 0.7);
@@ -380,6 +382,7 @@ function runAction(a) {
     case 'open_apps': return windows.open('apps');
     case 'open_browser': return windows.open('browser', a.url ? { url: a.url } : {});
     case 'open_files': return windows.open('files');
+    case 'open_file': return windows.open('filepreview', { path: a.path });
     case 'open_settings': return windows.open('settings');
     case 'open_messages': return windows.open('messages');
     case 'close_window': return windows.close();

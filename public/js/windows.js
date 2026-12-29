@@ -6,7 +6,8 @@ import { state, set, prefs, savePrefs } from './state.js';
 import { get, post, del, openFile } from './api.js';
 import { deviceInfo, initLocation, initCamera } from './device.js';
 import { zone } from './time.js';
-import { keys as localKeys, saveKeys, brainName, geminiProblem } from './local.js';
+import * as lock from './voicelock.js';
+import { keys as localKeys, saveKeys, geminiProblem } from './local.js';
 
 const WIN = { x: 380, y: 148, w: 500, h: 382, r: 28 };
 const BODY_Y = 62;
@@ -15,6 +16,14 @@ const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixe
 const fileIcon = (t) => ({ folder: 'folder', docx: 'file-text', pdf: 'file-text', pptx: 'presentation', xlsx: 'sheet', csv: 'sheet', png: 'image', jpg: 'image', jpeg: 'image' }[t] || 'file');
 const fmtTime = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: zone() }); };
 
+
+const VOICE_LINES = [
+  'Good morning, Bytestein. What is the weather like today?',
+  'Byte, add buy milk to my list and remind me at five.',
+  'What is in front of me? Make me a presentation about space.',
+  'Open YouTube and play some relaxing music for me, please.',
+  'Tell me the prayer times for this evening.',
+];
 
 export class Windows {
   constructor(hooks) {
@@ -32,6 +41,7 @@ export class Windows {
 
   // ------------------------------------------------------------ navigation
   open(view, params = {}, { push = false } = {}) {
+    if (view !== 'voicesetup') this.stopVoiceSetup();
     if (push && this.view) this.stack.push({ view: this.view, params: this.params, scroll: this.scroll });
     else if (!push) this.stack = [];
     this.view = view;
@@ -52,6 +62,7 @@ export class Windows {
   }
 
   close() {
+    this.stopVoiceSetup();
     this.view = null;
     this.stack = [];
     set({ window: null });
@@ -94,7 +105,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -287,13 +298,68 @@ export class Windows {
     y += 88;
     if (!d) return this.para(ctx, T, p, 'Loading preview…', y);
     text(ctx, `${d.type.toUpperCase()} · ${fmtSize(d.size)} · ${new Date(d.modified).toLocaleString()}`, 26, y + 12, { size: 11.5, color: T.textFaint });
+    if (d.image) { // pictures are shown, fitted to the window
+      const img = this._img?.src === d.image ? this._img : Object.assign(new Image(), { src: d.image, onload: () => this.refresh() });
+      this._img = img;
+      if (img.complete && img.naturalWidth) {
+        const mw = p.w - 52, mh = 230, sc = Math.min(mw / img.naturalWidth, mh / img.naturalHeight);
+        const w = img.naturalWidth * sc, h = img.naturalHeight * sc;
+        ctx.save(); roundRectPath(ctx, 26 + (mw - w) / 2, y + 24, w, h, 12); ctx.clip(); ctx.drawImage(img, 26 + (mw - w) / 2, y + 24, w, h); ctx.restore();
+        y += h + 34;
+      } else y += 40;
+      return this.para(ctx, T, p, d.preview, y, { size: 12, color: T.textDim });
+    }
     return this.para(ctx, T, p, d.preview, y + 22, { size: 12.5, color: T.text });
+  }
+
+  // ------------------------------------------------------------ Voice lock setup
+  startVoiceSetup() {
+    const S = this.vs = { step: 0, samples: [], msg: '', busy: false };
+    lock.preload();
+    this.h.voice.capture = (pcm, voiced) => {
+      if (S.busy || S.step >= VOICE_LINES.length) return;
+      if (voiced < 1.2) { S.msg = 'That was a bit short. Please say the whole sentence.'; this.refresh(); return; }
+      S.samples.push(pcm); S.step++; S.msg = '';
+      if (S.step < VOICE_LINES.length) { this.refresh(); return; }
+      S.busy = true; S.msg = 'Saving your voice…'; this.refresh();
+      this.h.voice.capture = null;
+      lock.enroll(S.samples).then(({ agree }) => {
+        S.done = true; S.busy = false;
+        S.msg = agree < 0.8 ? 'Saved. Your recordings sounded quite different, so if I miss you sometimes, set it up again somewhere quiet.' : 'Saved. From now on I only listen to your voice.';
+        this.h.voice.speak?.(`Done, ${state.caps?.userTitle || 'Mahdi Sir'}. I will only listen to your voice now.`);
+        this.refresh();
+      }).catch((e) => { S.busy = false; S.msg = `Couldn't load the voice model: ${e.message || e}. Check the internet connection and try again.`; S.step = 0; S.samples = []; this.h.voice.capture = (...a) => this.vsCapture(...a); this.refresh(); });
+    };
+    this.vsCapture = this.h.voice.capture;
+  }
+  stopVoiceSetup() { if (this.vs && this.h?.voice) this.h.voice.capture = null; this.vs = null; }
+
+  v_voicesetup(ctx, T, p) {
+    if (!this.vs) this.startVoiceSetup();
+    const S = this.vs;
+    let y = 10;
+    y = this.para(ctx, T, p, S.done ? 'Voice lock is on.' : 'Read each sentence aloud in your normal voice, somewhere quiet. Each one is recorded on this headset only.', y, { size: 13 });
+    y += 8;
+    VOICE_LINES.forEach((line, i) => {
+      const done = i < S.step, now = i === S.step && !S.done;
+      roundRectPath(ctx, 24, y, p.w - 48, 52, 14);
+      ctx.fillStyle = now ? T.active : 'rgba(255,255,255,0.04)'; ctx.fill();
+      icon(ctx, done ? 'check' : 'mic', 34, y + 14, 22, done ? T.ok : now ? T.text : T.textFaint, 1.8);
+      text(ctx, `“${line}”`, 64, y + 31, { size: 12.5, weight: now ? 600 : 500, color: done ? T.textDim : T.text, maxWidth: p.w - 110 });
+      y += 60;
+    });
+    y += 4;
+    const status = S.msg || (S.done ? '' : S.step < VOICE_LINES.length ? `Listening for sentence ${S.step + 1} of ${VOICE_LINES.length}…` : '');
+    if (status) y = this.para(ctx, T, p, status, y, { size: 13, color: S.done ? T.ok : T.text });
+    if (S.done) pillButton(ctx, T, p, 'vsok', 24, y + 6, 150, 32, 'Done', () => this.back(), { size: 12 });
+    else pillButton(ctx, T, p, 'vscancel', 24, y + 6, 150, 32, 'Cancel', () => { this.stopVoiceSetup(); this.back(); }, { size: 12 });
+    return y + 50;
   }
 
   // ------------------------------------------------------------ Settings
   v_settings(ctx, T, p) {
     const tabs = [...(state.local ? [['keys', 'Keys']] : []), ['appearance', 'Look'], ['voice', 'Voice'], ['integrations', 'Accounts'], ['privacy', 'Privacy'], ['display', 'Display'], ['device', 'Device']];
-    const tab = this.params.tab || (state.local && !localKeys().groq ? 'keys' : 'appearance');
+    const tab = this.params.tab || (state.local && !localKeys().gemini ? 'keys' : 'appearance');
     const tw = (p.w - 48) / tabs.length;
     tabs.forEach(([id, label], i) => pillButton(ctx, T, p, 'tab' + id, 24 + i * tw, 4, tw - 6, 30, label, () => { this.params = { tab: id }; this.load('settings', this.params); this.scroll = 0; this.refresh(); }, { active: tab === id, size: 12 }));
     let y = 48;
@@ -307,21 +373,16 @@ export class Windows {
 
     if (tab === 'keys') {
       const k = localKeys(), mask = (v) => (v ? v.slice(0, 7) + '…' + v.slice(-4) : 'not set');
-      const gem = brainName(k) === 'gemini';
-      kv(gem ? 'Groq key (eyes, web search)' : 'Groq key (brain, hearing, eyes)', mask(k.groq), k.groq ? T.ok : T.warn);
-      kv('Gemini key (brain, hearing)', mask(k.gemini), k.gemini ? T.ok : T.textDim);
+      kv('Gemini key (brain, hearing, eyes, images)', mask(k.gemini), k.gemini ? T.ok : T.warn);
       kv('Fish Audio key (voice)', mask(k.fish), k.fish ? T.ok : T.textDim);
       kv('Fish Audio voice code', k.voice || 'not set', k.voice ? T.ok : T.textDim);
       y += 6;
-      if (k.gemini) {
-        opt('brain', 'Brain', [['auto', 'Gemini'], ['groq', 'Groq']], k.brain === 'groq' ? 'groq' : 'auto', (v) => saveKeys({ brain: v }));
-        const gp = gem && geminiProblem();
-        if (gp && Date.now() - gp.at < 3_600_000) y = this.para(ctx, T, p, `Last Gemini problem: ${gp.message}.`, y, { size: 11.5, color: T.warn });
-      }
+      const gp = k.gemini && geminiProblem();
+      if (gp && Date.now() - gp.at < 3_600_000) y = this.para(ctx, T, p, `Last Gemini problem: ${gp.message}.`, y, { size: 11.5, color: T.warn });
       pillButton(ctx, T, p, 'kedit', 24, y, 150, 32, 'Edit keys', () => this.h.askKeys(), { size: 12 });
-      pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ groq: '', gemini: '', fish: '', voice: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
+      pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ gemini: '', fish: '', voice: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
       y += 46;
-      y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Groq, Google (Gemini) and Fish Audio. With Gemini as the brain, Gemini thinks and hears you; Groq is only the eyes and looks things up on the web for Gemini. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
+      y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Google (Gemini) and Fish Audio. Gemini thinks, hears you, sees through the camera and makes pictures; facts are looked up on Wikipedia. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
     } else if (tab === 'appearance') {
       opt('theme', 'Theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']], prefs.theme, (v) => { savePrefs({ theme: v }); this.h.applyTheme(); });
       const a = prefs.autoTheme;
@@ -345,6 +406,21 @@ export class Windows {
       y += 44;
       kv('Speech recognition', caps?.stt ? `${caps.stt.provider} · ${caps.stt.ready ? 'ready' : 'API key missing'}` : '…', caps?.stt?.ready ? T.ok : T.warn);
       kv('Reasoning model', caps ? `${caps.model} · ${caps.ai ? 'ready' : 'API key missing'}` : '…', caps?.ai ? T.ok : T.warn);
+      // voice lock: only the owner's voice
+      const vp = lock.enrolled(), vl = state.voiceLock || {};
+      y += 6;
+      text(ctx, 'ONLY MY VOICE', 26, y + 16, { size: 12.5, weight: 700, color: T.textDim, spacing: 0.4 });
+      y += 26;
+      opt('vl', 'Voice lock', [[true, 'On'], [false, 'Off']], !!(prefs.voiceLock && vp), (v) => { if (v && !vp) this.open('voicesetup', {}, { push: true }); else { savePrefs({ voiceLock: v }); if (v) lock.preload(); } });
+      if (vp) opt('vs', 'Strictness', [[0.8, 'Relaxed'], [0.85, 'Normal'], [0.9, 'Strict']], prefs.voiceLockThreshold || lock.DEFAULT_THRESHOLD, (v) => savePrefs({ voiceLockThreshold: v }));
+      const st = vl.status === 'loading' ? 'Loading the voice model…' : vl.status === 'error' ? `Voice model failed to load: ${vl.error}` :
+        vl.status === 'rejected' && Date.now() - vl.at < 600_000 ? `Last ignored a voice that wasn’t yours (match ${Math.round(vl.score * 100)}%).` :
+        vp ? `Your voice was set up on ${new Date(vp.created).toLocaleDateString()}.` : 'Not set up yet.';
+      kv('Status', st, vl.status === 'error' ? T.warn : T.text);
+      pillButton(ctx, T, p, 'vlset', 24, y + 2, 150, 30, vp ? 'Set up again' : 'Set up my voice', () => this.open('voicesetup', {}, { push: true }), { size: 12 });
+      if (vp) pillButton(ctx, T, p, 'vlforget', 184, y + 2, 150, 30, 'Forget my voice', () => this.h.confirmLocal('Forget your voice and turn the voice lock off?', () => { lock.forget(); this.refresh(); }), { danger: true, size: 12 });
+      y += 44;
+      y = this.para(ctx, T, p, 'With the voice lock on, BYTESTEIN only answers the voice that was set up here, including “Good morning, Bytestein”. If it ignores you too often, choose Relaxed; if someone else gets through, choose Strict. The check runs on this headset; your recordings never leave it. The voice model (about 95 MB) downloads once the first time.', y, { size: 12 });
       y = this.para(ctx, T, p, 'Say “Good morning, Bytestein” to wake me, then just talk; no wake word needed. “Goodnight, Bytestein” puts me to sleep. While asleep I listen only for the wake phrase.', y + 4, { size: 12 });
     } else if (tab === 'integrations') {
       const I = this.data.integrations;
