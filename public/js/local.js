@@ -130,6 +130,17 @@ function ensureFolders() {
 }
 async function allFiles() { await ensureFolders(); return (await store('readonly', (s) => s.getAll())) || []; }
 /** The newest file BYTESTEIN saved in a folder ("open the presentation you made"). */
+/** The slide content a presentation was made from (null for one that wasn't made here). */
+export async function presentationSpec(path) {
+  try { const f = await getFile(path); return f.spec ? JSON.parse(JSON.stringify(f.spec)) : null; } catch { return null; }
+}
+/** Rebuild a presentation from edited slide content and save it over the same file. */
+export async function savePresentation(path, spec) {
+  const { blob, extra } = await makeFile('pptx', spec);
+  await putFile(path, blob, { title: spec.title || 'Presentation', outline: extra?.outline || '', spec: JSON.parse(JSON.stringify(spec)) });
+  return path;
+}
+
 export async function latestIn(folder) {
   const fs = (await allFiles()).filter((f) => f.path.startsWith(folder + '/') && !f.path.split('/').pop().startsWith('.'));
   fs.sort((a, b) => String(b.modified).localeCompare(String(a.modified)));
@@ -364,7 +375,7 @@ async function runTool(name, a, ctx) {
       const title = a.title || a.sheets?.[0]?.title || a.sheets?.[0]?.name || 'Untitled';
       const { blob, extra } = await makeFile(kind, a);
       const path = await uniquePath(folder, a.filename || title, kind);
-      await putFile(path, blob, { title, outline: extra?.outline || '' });
+      await putFile(path, blob, { title, outline: extra?.outline || '', ...(kind === 'pptx' ? { spec: JSON.parse(JSON.stringify(a)) } : {}) });
       const res = { path, type: kind, title, ...(extra?.count || {}) };
       ctx.files.push(res);
       memory.add(`Created ${kind.toUpperCase()} "${title}" at ${path}`, 'file');

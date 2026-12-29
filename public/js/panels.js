@@ -43,6 +43,7 @@ export function buildDashboard(actions) {
   mk('header', {
     draw(ctx, T) {
       text(ctx, 'BYTESTEIN', 155, 41, { size: 30, font: 'Michroma', weight: 400, spacing: 3.2, color: T.text, align: 'center' });
+      if (!prefs.followMe && state.xr.active) icon(ctx, 'lock', 278, 20, 18, T.textDim, 2); // lock mode: the dashboard stays put
     },
   });
   mk('clock', {

@@ -78,12 +78,14 @@ export class Assistant {
       return;
     }
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
+    if (await this.slidesCommand(command)) return; // editing a presentation: "next slide", "add a point …"
     if (await this.musicCommand(command)) return; // instant: no AI round trip (except making a playlist)
     if (await this.todoCommand(command)) return; // instant: no AI round trip
     if (await this.calendarCommand(command)) return; // instant: "what's on my calendar tomorrow"
     if (await this.weatherCommand(command)) return; // instant: "what's the weather", "will it rain tomorrow"
     if (await this.folderCommand(command)) return; // instant: "open my photos", "open the presentation you made"
     if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
+    if (await this.lockCommand(command)) return; // "lock mode": the dashboard stays put so you can walk up to it
     if (await this.mapCommand(command)) return; // "show me where I am": the live map flies down to you
     const name = openCommand(command);
     const app = name && findApp(name);
@@ -131,6 +133,57 @@ export class Assistant {
       }
     } catch (e) { await fail(e); return true; }
     return false;
+  }
+
+  /** "Edit my presentation" opens the newest one in the editor; while editing: next/previous slide, go to slide 3,
+   *  change the title to …, add a point …, new slide called …, delete this slide, undo, change the colours. */
+  async slidesCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').trim(), raw = command.trim().replace(/\.+$/, '');
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    if (/\b(edit|change|fix|update|work on)\b.*\b(presentation|power ?point|slides|deck)\b/.test(c) && !this.ui.slideEditor?.()) {
+      this.caption(command, 'user');
+      let items = [];
+      try { items = (await get('/api/files?path=Presentations')).items.filter((f) => !f.dir && /\.pptx$/i.test(f.name)); } catch {}
+      items.sort((a, b) => String(b.modified).localeCompare(String(a.modified)));
+      if (!items[0]) { await say(`You don't have a presentation yet, ${this.title}. Ask me to make one first.`); return true; }
+      this.ui.openWindow('slides', { path: items[0].path });
+      await say(`Here's ${items[0].name.replace(/\.pptx$/i, '')}. Tap anything to change it.`);
+      return true;
+    }
+    const ed = this.ui.slideEditor?.();
+    if (!ed) return false;
+    const after = (re) => { const m = raw.match(re); return m ? m[m.length - 1].trim() : null; };
+    let done = null, v;
+    if (/^(next|forward)( slide)?$|^next one$/.test(c)) { ed.go(1); done = ''; }
+    else if (/^(previous|back|go back|last)( slide)?$/.test(c)) { ed.go(-1); done = ''; }
+    else if ((v = c.match(/^(?:go to |show )?slide (\d+)$/))) { ed.index = Math.max(0, Math.min(ed.count - 1, +v[1] - 1)); done = ''; }
+    else if ((v = after(/^(?:change|set|make|rename) (?:the )?title (?:to|as) (.+)$/i))) { const t = ed.items().find((i) => i.label === 'Title' || i.label === 'Quote'); if (t) { ed.change(() => t.set(v)); done = 'Title changed.'; } }
+    else if ((v = after(/^(?:add|new) (?:a )?(?:point|bullet)(?: saying| that says|:)? (.+)$/i))) { const l = ed.pointList(); if (l) { ed.change(() => { l.push(v); }); done = 'Added.'; } else done = 'This slide has no points. Tap a line to change it instead.'; }
+    else if ((v = after(/^(?:add|new|make) (?:a )?(?:new )?slide(?: called| named| titled| about)? ?(.*)$/i)) !== null) { ed.addSlide(v || 'New slide'); done = 'New slide added.'; }
+    else if (/^(delete|remove) (this|the) slide$/.test(c)) { done = ed.deleteSlide() ? 'Slide deleted. Say undo to bring it back.' : 'The cover slide stays.'; }
+    else if (/^undo( that)?$/.test(c)) { done = ed.undo() ? 'Undone.' : 'Nothing to undo.'; }
+    else if (/^(change|switch) (the )?(colou?rs?|theme|style)$/.test(c)) { ed.nextTheme(); done = `Colours changed to ${ed.spec.theme}.`; }
+    else if (/^(save|save it|save (the )?presentation)$/.test(c)) { await ed.save(); done = 'Saved.'; }
+    if (done === null) return false;
+    this.caption(command, 'user');
+    this.ui.refreshWindow();
+    if (done) await say(done);
+    return true;
+  }
+
+  async lockCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '');
+    if (/\bvoice\b/.test(c)) return false; // "voice lock" is something else (Settings → Voice)
+    const lockIt = /\b(go (in|into|to) lock mode|lock mode( on)?|turn on lock mode|lock (it|the (screen|dashboard|panels?|display|view|interface)|everything|the layout)( here| in place| there)?|lock in place|stay (here|there|put|in place)|freeze (the )?(dashboard|screen))\b/.test(c);
+    const unlock = /\b(unlock( it| the (screen|dashboard|panels?))?|exit lock mode|leave lock mode|lock mode off|turn off lock mode|stop lock mode|follow me( again)?)\b/.test(c);
+    if (!lockIt && !unlock) return false;
+    this.caption(command, 'user');
+    const on = unlock ? false : true;
+    this.ui.lock(on);
+    const m = on ? `Locked in place, ${this.title}. Walk up to it and use your hands. Say unlock when you want it to follow you again.`
+      : `Unlocked, ${this.title}. I'll follow you again.`;
+    this.caption(m); await this.voice.speak(m);
+    return true;
   }
 
   /** The live map: "show me where I am", "where am I?", "zoom in on my location", "track me"; "zoom in/out" while it's open. */

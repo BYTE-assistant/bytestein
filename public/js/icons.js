@@ -5,7 +5,7 @@ const NAMES = ['mic', 'eye', 'sparkles', 'globe', 'folder', 'settings', 'chevron
   'power', 'volume-2', 'send', 'message-square-text', 'battery', 'battery-charging',
   'circle-play', 'tv', 'music', 'film', 'gamepad-2', 'map', 'shopping-cart', 'book-open', 'message-circle', 'video', 'headphones', 'users',
   'at-sign', 'briefcase', 'infinity', 'monitor-play', 'file-spreadsheet',
-  'play', 'pause', 'skip-forward', 'skip-back', 'square', 'volume-1', 'list-music', 'house', 'shuffle',
+  'play', 'pause', 'skip-forward', 'skip-back', 'square', 'volume-1', 'list-music', 'house', 'shuffle', 'lock', 'lock-open', 'plus', 'copy', 'arrow-up', 'arrow-down', 'chevron-left', 'pencil', 'undo-2', 'save', 'hand',
   'cloud', 'cloud-rain', 'cloud-drizzle', 'cloud-snow', 'cloud-fog', 'cloud-lightning'];
 
 const icons = new Map();
