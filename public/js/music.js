@@ -28,15 +28,15 @@ function loadApi() {
   if (apiReady) return apiReady;
   apiReady = new Promise((resolve, reject) => {
     const host = document.createElement('div');
-    // tiny and nearly invisible, but on screen: some browsers pause players that are hidden completely
-    host.style.cssText = 'position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;overflow:hidden;z-index:-1';
+    // YouTube's minimum player size (200 x 200), on screen but invisible: YouTube refuses players that are smaller or hidden
+    host.style.cssText = 'position:fixed;right:0;bottom:0;width:200px;height:200px;opacity:0.011;pointer-events:none;z-index:-1';
     const el = document.createElement('div');
     host.appendChild(el);
     document.body.appendChild(host);
     const make = () => {
       player = new window.YT.Player(el, {
         width: 200, height: 200,
-        playerVars: { autoplay: 1, playsinline: 1, controls: 0, rel: 0, disablekb: 1, fs: 0 },
+        playerVars: { autoplay: 1, playsinline: 1, controls: 0, rel: 0, disablekb: 1, fs: 0, origin: location.origin },
         events: { onReady: () => resolve(player), onStateChange, onError },
       });
     };
@@ -102,6 +102,27 @@ export async function suggestName(ref) {
   return '';
 }
 
+/** A song that hasn't started after 6 s gets a second push; after 14 s you're told, and a tap on ▶ in Music starts it
+ *  (a tap always counts as permission to play sound, a voice command doesn't in every browser). */
+let watchT = [];
+function watch() {
+  watchT.forEach(clearTimeout);
+  const mine = current;
+  watchT = [
+    setTimeout(() => { if (current === mine && mode === 'loading') { player?.playVideo?.(); } }, 6000),
+    setTimeout(() => {
+      if (current !== mine || mode !== 'loading') return;
+      window.dispatchEvent(new CustomEvent('bytestein:music', { detail: 'The song hasn’t started. Tap the play button in Music to start it.', open: true }));
+    }, 14000),
+  ];
+}
+/** Called from a tap (button or panel), which browsers always allow to start sound. */
+export function tapPlay() {
+  if (!current) return false;
+  try { player?.unMute?.(); player?.playVideo?.(); } catch { /* not ready */ }
+  return true;
+}
+
 /** Play one of your playlists (or a single video you added). */
 export async function playPlaylist(pl, { shuffle = false } = {}) {
   const p = await loadApi();
@@ -110,6 +131,7 @@ export async function playPlaylist(pl, { shuffle = false } = {}) {
   mode = 'loading'; errors = 0; wantShuffle = shuffle;
   publish();
   p.setShuffle?.(false);
+  watch();
   if (pl.videos?.length) p.loadPlaylist(shuffle ? [...pl.videos].sort(() => Math.random() - 0.5) : pl.videos, 0); // a list of songs
   else if (pl.list) p.loadPlaylist({ list: pl.list, listType: 'playlist', index: 0 });
   else p.loadVideoById(pl.video);

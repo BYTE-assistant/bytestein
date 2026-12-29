@@ -644,6 +644,44 @@ const integrations = () => ({
   canva: { configured: false, connected: false, label: 'Canva' },
 });
 
+// ------------------------------------------------------------ Browser on the headset alone
+/** Search: Wikipedia's free search, plus the full Google results in Quest Browser as the first row. */
+async function browseSearch(q) {
+  const results = [{ title: `Google results for “${q}”`, url: `https://www.google.com/search?q=${encodeURIComponent(q)}`, external: true }];
+  try {
+    const r = await fetch(`${WIKI}/w/api.php?action=query&list=search&srlimit=12&format=json&origin=*&srsearch=${encodeURIComponent(q)}`, { headers: { 'Api-User-Agent': 'BYTESTEIN/1.0 (personal headset assistant)' } });
+    if (r.ok) for (const x of (await r.json()).query?.search || []) results.push({ title: x.title, url: `${WIKI}/wiki/${encodeURIComponent(x.title.replace(/ /g, '_'))}` });
+  } catch { /* Wikipedia didn't answer: Google is still there */ }
+  return { provider: 'wikipedia', results };
+}
+
+/** Read a page as clean text (reader view). Jina's free reader works for most sites; Wikipedia directly as a backup.
+ *  If neither can, the page is shown with a button to open it in Quest Browser, never an error. */
+async function browseRead(raw) {
+  const url = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+  const linksFrom = (md) => [...md.matchAll(/\[([^\]\n]{3,90})\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => ({ text: m[1].replace(/[*_`]/g, ''), url: m[2] }))
+    .filter((l, i, a) => !/\.(png|jpe?g|gif|svg|webp)(\?|$)/i.test(l.url) && a.findIndex((x) => x.url === l.url) === i);
+  const clean = (md) => md.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^#+\s*/gm, '').replace(/[*_`>|]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  try {
+    const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 20000);
+    const r = await fetch('https://r.jina.ai/' + url, { headers: { Accept: 'application/json', 'X-Return-Format': 'markdown' }, signal: ac.signal });
+    clearTimeout(t);
+    if (r.ok) {
+      const d = (await r.json()).data || {};
+      if (d.content) return { url: d.url || url, title: d.title || url, text: clean(d.content).slice(0, 20000), links: linksFrom(d.content).slice(0, 40) };
+    }
+  } catch { /* try the next way */ }
+  const wiki = url.match(/^https?:\/\/(\w+)\.(?:m\.)?wikipedia\.org\/wiki\/([^#?]+)/);
+  if (wiki) {
+    try {
+      const r = await fetch(`https://${wiki[1]}.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&origin=*&titles=${wiki[2]}`);
+      const pg = Object.values((await r.json()).query?.pages || {})[0];
+      if (pg?.extract) return { url, title: pg.title, text: pg.extract.slice(0, 20000), links: [] };
+    } catch { /* fall through */ }
+  }
+  return { url, title: url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], text: 'This page can’t be shown in reader view here. Tap “Open full page” to see it in Quest Browser.', links: [], external: true };
+}
+
 export async function localApi(path, { method = 'GET', body, form, raw } = {}) {
   const u = new URL(path, 'https://local/'), q = (k) => u.searchParams.get(k) || '';
   const route = `${method} ${u.pathname}`;
@@ -688,8 +726,8 @@ export async function localApi(path, { method = 'GET', body, form, raw } = {}) {
     }
     case 'POST /api/files/mkdir': return putFile(body.path.replace(/\/$/, '') + '/.folder', new Blob([]));
     case 'POST /api/files/delete': return deletePath(body.path);
-    case 'GET /api/web/search': throw new LocalError(409, 'Ask BYTESTEIN by voice to search the web.');
-    case 'GET /api/web/read': throw new LocalError(409, 'Reading pages here needs the BYTESTEIN server. Open the link in Quest Browser instead.');
+    case 'GET /api/web/search': return browseSearch(u.searchParams.get('q') || '');
+    case 'GET /api/web/read': return browseRead(u.searchParams.get('url') || '');
     case 'GET /api/location/reverse': throw new LocalError(409, 'reverse geocoding runs in the browser');
     default:
       if (method === 'DELETE' && u.pathname.startsWith('/api/memory/')) return { deleted: memory.forget(decodeURIComponent(u.pathname.split('/').pop())) };
