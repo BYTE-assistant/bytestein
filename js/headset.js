@@ -96,16 +96,16 @@ export function buildHeadset(renderer) {
   const isDom = typeof document !== 'undefined';
   const grainMap = isDom ? grain() : null, weaveMap = isDom ? weave() : null;
   // off-white matte plastic with a light clearcoat, like the real shell (pure white looks like a cartoon)
-  const white = new THREE.MeshPhysicalMaterial({ color: 0xcbccce, roughness: 0.5, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.28,
-    bumpMap: grainMap, bumpScale: 0.15, envMap, envMapIntensity: 1.0 });
+  const white = new THREE.MeshPhysicalMaterial({ color: 0xc4c5c7, roughness: 0.55, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.35,
+    bumpMap: grainMap, bumpScale: 0.12, envMap, envMapIntensity: 0.85 });
   // dark knit face cushion and light-grey knit strap, with a soft fabric sheen
-  const fabric = new THREE.MeshPhysicalMaterial({ color: 0x3a3c40, roughness: 0.95, sheen: 0.6, sheenColor: new THREE.Color(0x9a9da3), sheenRoughness: 0.8,
+  const fabric = new THREE.MeshPhysicalMaterial({ color: 0x6a6d72, roughness: 0.95, sheen: 0.6, sheenColor: new THREE.Color(0x9a9da3), sheenRoughness: 0.8,
     bumpMap: weaveMap, bumpScale: 0.6, envMap, envMapIntensity: 0.45 });
   // light-grey front plate inside the white rim (as in the photo)
-  const plateMat = new THREE.MeshPhysicalMaterial({ color: 0xa4a6aa, roughness: 0.42, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.3,
+  const plateMat = new THREE.MeshPhysicalMaterial({ color: 0xa9aaad, roughness: 0.4, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.3,
     bumpMap: grainMap, bumpScale: 0.08, envMap, envMapIntensity: 1.0 });
   // wide white straps (top strap and side straps), soft matte
-  const bandMat = new THREE.MeshPhysicalMaterial({ color: 0xd2d3d5, roughness: 0.62, clearcoat: 0.2, side: THREE.DoubleSide, envMap, envMapIntensity: 0.9 });
+  const bandMat = new THREE.MeshPhysicalMaterial({ color: 0xc8c9cb, roughness: 0.62, clearcoat: 0.2, side: THREE.DoubleSide, envMap, envMapIntensity: 0.9 });
   const strapMat = new THREE.MeshPhysicalMaterial({ color: 0x9fa2a7, roughness: 0.9, sheen: 0.5, sheenColor: new THREE.Color(0xffffff), sheenRoughness: 0.7,
     bumpMap: weaveMap, bumpScale: 0.5, side: THREE.DoubleSide, envMap, envMapIntensity: 0.5 });
   const gap = new THREE.MeshStandardMaterial({ color: 0x141517, roughness: 0.7, envMap, envMapIntensity: 0.3 });
@@ -125,7 +125,7 @@ export function buildHeadset(renderer) {
     return out.set((0.11 * Math.cos(a)) / d, (0.11 * Math.sin(a) * Math.cos(a)) / d * 1.25, 0);
   };
   // the front plate: a slightly darker grey panel set inside the white rim
-  const plateGeo = new THREE.ExtrudeGeometry(roundedRect(W - 0.1, H - 0.1, 0.17), { depth: 0.012, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.012, bevelSegments: 6, curveSegments: 36 });
+  const plateGeo = new THREE.ExtrudeGeometry(roundedRect(W - 0.07, H - 0.075, 0.18), { depth: 0.012, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.012, bevelSegments: 6, curveSegments: 36 });
   curve(plateGeo, BEND, 0.18);
   const plate = new THREE.Mesh(plateGeo, plateMat);
   plate.position.set(0, -0.005, frontZ(0) - 0.012);
@@ -137,6 +137,10 @@ export function buildHeadset(renderer) {
   logoMesh.scale.setScalar(1.12);
   logoMesh.position.set(0, -0.005, plateZ + 0.004);
   g.add(logoMesh);
+  // the small slot at the bottom of the front, as in the photo
+  const slot = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.022, 0.02, 3, 0.009), new THREE.MeshStandardMaterial({ color: 0x8d8f93, roughness: 0.5, envMap, envMapIntensity: 0.5 }));
+  slot.position.set(0, -H / 2 + 0.03, frontZ(0) + 0.0);
+  g.add(slot);
   // two small sensors near the top of the front
   const dotMat = new THREE.MeshStandardMaterial({ color: 0x55585e, roughness: 0.4, envMap, envMapIntensity: 0.4 });
   for (const x of [-0.035, 0.035]) {
@@ -179,8 +183,8 @@ export function buildHeadset(renderer) {
 
   // --- white halo strap around the back of the head
   const strap = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.16, 96, 1, true), strapMat);
-  strap.scale.set(0.53, 1, 0.6);
-  strap.position.set(0, 0.0, -0.97);
+  strap.scale.set(0.5, 1, 0.42); // a head-sized loop behind the visor
+  strap.position.set(0, 0.0, -0.84);
   g.add(strap);
   // --- top strap arching from the visor over the head to the halo
   const top = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.24, 72, 1, true, 0, Math.PI), bandMat);
@@ -188,6 +192,25 @@ export function buildHeadset(renderer) {
   top.scale.set(0.58, 1, 0.5);
   top.position.set(0, 0.1, -0.5);
   g.add(top);
+
+  // soft white neon glow around the edges, like the glow on the panels and in the reference (seen from every side)
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, side: THREE.BackSide, depthWrite: false, toneMapped: false });
+  const glowShell = new THREE.Mesh(shellGeo, glowMat);
+  glowShell.scale.set(1.035, 1.07, 1.06);
+  g.add(glowShell);
+  const glowTop = new THREE.Mesh(top.geometry, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+  glowTop.rotation.copy(top.rotation); glowTop.position.copy(top.position); glowTop.scale.set(top.scale.x * 1.03, 1.15, top.scale.z * 1.03);
+  g.add(glowTop);
+  // a faint halo of light behind it
+  if (isDom) {
+    const hc = document.createElement('canvas'); hc.width = hc.height = 128;
+    const hx = hc.getContext('2d'), hg = hx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    hg.addColorStop(0, 'rgba(255,255,255,0.16)'); hg.addColorStop(0.5, 'rgba(255,255,255,0.06)'); hg.addColorStop(1, 'rgba(255,255,255,0)');
+    hx.fillStyle = hg; hx.fillRect(0, 0, 128, 128);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(hc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    halo.scale.set(1.9, 1.5, 1); halo.position.set(0, 0.05, -0.3); halo.renderOrder = -2;
+    g.add(halo);
+  }
 
   g.position.z = 0.45; // pivot near the visor so it floats nicely
   g.scale.setScalar(0.92);
