@@ -4,6 +4,7 @@
 // The keys are stored only in this headset's browser (localStorage). They are sent only to Google and Fish Audio.
 import BRAIN from './brain-data.js';
 import * as calendar from './calendar.js';
+import * as timers from './timers.js';
 import { makeFile } from './office-local.js';
 
 const FISH = 'https://api.fish.audio/v1/tts';
@@ -249,6 +250,10 @@ const TRAVEL_TOOL = { type: 'function', function: { name: 'visit_place', descrip
   parameters: { type: 'object', properties: { place: { type: 'string', description: 'The place in English, as specific as he said it, e.g. "Eiffel Tower", "Shibuya Crossing", "Beirut"' } }, required: ['place'] } } };
 
 // The headset's own calendar (calendar.js): Gemini turns "dentist next Tuesday at 4" into an event.
+const TIMER_TOOLS = [
+  { type: 'function', function: { name: 'set_timer', description: 'Start a countdown timer on the headset (it rings and speaks when done, even in sleep mode).', parameters: { type: 'object', properties: { seconds: { type: 'number' }, label: { type: 'string' } }, required: ['seconds'] } } },
+  { type: 'function', function: { name: 'timers', description: 'List running timers with the time left, or cancel them.', parameters: { type: 'object', properties: { cancel: { type: 'boolean' }, label: { type: 'string', description: 'cancel only this one' } } } } },
+];
 const CAL_TOOLS = [
   { type: 'function', function: { name: 'add_event', description: "Add an event to the user's calendar on this headset. Work out the date from today's date in the device context; give start (and end, if known) as local ISO-8601 with the time-zone offset, e.g. 2026-12-30T16:00:00+02:00. If an appointment has no time, ask for it; birthdays and holidays are all_day. BYTESTEIN reminds the user before it (remind_minutes, default 15) and when it starts.",
     parameters: { type: 'object', properties: { title: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, all_day: { type: 'boolean' }, location: { type: 'string' }, remind_minutes: { type: 'number' }, notes: { type: 'string' } }, required: ['title', 'start'] } } },
@@ -334,7 +339,7 @@ async function geocode(name) {
 
 // ------------------------------------------------------------------ the brain (same rules and tools as the server's)
 // Everything on the headset that the AI can do for you, in one tool.
-const CONTROLS = ['theme_dark', 'theme_light', 'theme_auto', 'sleep_mode', 'wake', 'lock', 'unlock', 'recenter',
+const CONTROLS = ['theme_dark', 'theme_light', 'theme_auto', 'sleep_mode', 'wake', 'lock', 'unlock', 'recenter', 'reset_layout',
   'open_apps', 'open_browser', 'open_files', 'open_settings', 'open_messages', 'open_calendar', 'open_weather', 'open_music', 'open_map', 'open_todos', 'open_places',
   'open_photos', 'open_presentations', 'open_documents', 'open_spreadsheets', 'edit_presentation', 'close_window', 'back', 'scroll_down', 'scroll_up',
   'map_zoom_in', 'map_zoom_out', 'leave_place', 'next_place_view',
@@ -399,6 +404,8 @@ async function runTool(name, a, ctx) {
     case 'update_event': return { updated: fmtEvent(calendar.update(a.id, { ...a, remind: a.remind_minutes })) };
     case 'delete_event': return { deleted: calendar.remove(a.id) };
     case 'ui_action': ctx.actions.push(a); return { done: true };
+    case 'set_timer': { const t = timers.add(Math.max(1, +a.seconds || 60), a.label); return { set: timers.spoken(t.seconds), label: t.label }; }
+    case 'timers': if (a.cancel) return { cancelled: timers.cancel(a.label) }; return { running: timers.all().map((t) => ({ label: t.label, left: timers.spoken((t.end - Date.now()) / 1000) })) };
     case 'show_card': ctx.cards.push(a); return { shown: true };
     case 'remember': return memory.add(a.text, a.category);
     case 'forget': return { deleted: memory.forget(a.id, a.match) };
@@ -451,7 +458,7 @@ async function chat({ text, device = {}, image }, extra = '') {
   }
   const base = c.messages.length;
   c.messages.push({ role: 'user', content: contextBlock(device) + (extra ? '\n' + extra : '') + '\n\n' + text });
-  const tools = [WEB_TOOL, IMAGE_TOOL, TRAVEL_TOOL, ...CAL_TOOLS, ...pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly)];
+  const tools = [WEB_TOOL, IMAGE_TOOL, TRAVEL_TOOL, ...TIMER_TOOLS, ...CAL_TOOLS, ...pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly)];
   const k = keys();
   let reply = '', tries = 0;
   const fail = (msg) => { c.messages.length = base; conv.set(c); return turnResult(msg, ctx); };

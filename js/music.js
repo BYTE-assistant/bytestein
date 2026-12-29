@@ -136,7 +136,8 @@ export const nowPlaying = () => (current ? { title: info.title || current.name, 
 function loadPl() { try { return JSON.parse(localStorage.getItem(PL_KEY) || '{}'); } catch { return {}; } }
 function savePl(all) { localStorage.setItem(PL_KEY, JSON.stringify(all)); set({ playlists: playlists() }); }
 export function playlists() {
-  return Object.entries(loadPl()).map(([name, p]) => ({ name, list: p.list, video: p.video, videos: p.videos, created: p.created })).sort((a, b) => b.created - a.created);
+  const mine = Object.entries(loadPl()).map(([name, p]) => ({ name, list: p.list, video: p.video, videos: p.videos, created: p.created })).sort((a, b) => b.created - a.created);
+  return [...mine, ...BUILT_IN.filter((b) => !mine.some((m) => m.name === b.name)).map((b) => ({ ...b, builtIn: true }))];
 }
 export function addPlaylist(name, ref) {
   const all = loadPl();
@@ -145,21 +146,74 @@ export function addPlaylist(name, ref) {
 }
 export function removePlaylist(name) { const all = loadPl(); delete all[name]; savePl(all); }
 export function findPlaylist(name) {
-  const n = String(name || '').toLowerCase().replace(/\b(my|the|playlist|songs?|music|some|a)\b/g, '').replace(/\s+/g, ' ').trim();
+  const n = String(name || '').toLowerCase().replace(/\b(my|the|playlist|songs?|music|some|a|me|for|of|from|please)\b/g, ' ').replace(/\s+/g, ' ').trim();
   const all = playlists();
   if (!n) return all[0] || null;
-  return all.find((p) => p.name.toLowerCase() === n) || all.find((p) => p.name.toLowerCase().includes(n) || n.includes(p.name.toLowerCase())) || null;
+  const words = (t) => (/[^\x00-\x7f]/.test(t) ? n.includes(t) : new RegExp(`(^|\\s)${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(n));
+  return all.find((p) => p.name.toLowerCase() === n)
+    || all.find((p) => (p.alias || []).includes(n))
+    || all.map((p) => ({ p, hit: Math.max(0, ...(p.alias || []).filter(words).map((a) => a.length)) })).filter((x) => x.hit).sort((a, b) => b.hit - a.hit)[0]?.p
+    || all.find((p) => p.name.toLowerCase().includes(n) || n.includes(p.name.toLowerCase())) || null;
 }
 try { localStorage.removeItem('bytestein.playlists'); } catch { /* old song-list playlists needed a YouTube key */ }
 
-// Mahdi's playlist, ready on every headset (songs he asked for; found on YouTube by name).
-const MY_PLAYLIST = { name: 'My playlist', videos: [
-  'iYZIUtDAFIw', // You Say Run — My Hero Academia OST
-  'CmWOpmoQlow', // سفرة إلى الله (Safara ila Allah) — Haidar Al-Baiyati
-  '3SqhXiimlrg', // departure! — Hunter x Hunter ("you can fly away") — Masatoshi Ono
-  'WBN3Vh_l03I', // The End of the World — Sienna Spiro (Avengers: Doomsday), 1 hour
-] };
-(() => { try { const all = loadPl(); if (!all[MY_PLAYLIST.name] || all[MY_PLAYLIST.name].v !== 1) { all[MY_PLAYLIST.name] = { videos: MY_PLAYLIST.videos, created: Date.now(), v: 1 }; localStorage.setItem(PL_KEY, JSON.stringify(all)); } } catch { /* storage blocked */ } })();
+// Playlists ready on every headset. Each has the words you might say for it ("play latmiyas", "play demon slayer"…).
+// Song lists were picked on YouTube by name; the others are public YouTube playlists.
+const BUILT_IN = [
+  { name: 'My playlist', alias: ['mine', 'my songs', 'favourites', 'favorites'], videos: ['iYZIUtDAFIw', 'CmWOpmoQlow', '3SqhXiimlrg', 'WBN3Vh_l03I'] },
+  { name: 'Latmiyas', alias: ['latmiya', 'latmiyat', 'latmiyas', 'latmeya', 'latmia', 'lutmiya', 'لطميات', 'noha', 'nohas', 'nauha', 'muharram', 'husseini', 'hussaini', 'majlis'], list: 'PLWQysuFdHTO09fzL5OKfwcpWmEWZ6aa4m' },
+  { name: 'Latmiyas Muharram 1448', alias: ['new latmiyas', 'latest latmiyas', 'muharram 2026', 'this year latmiyas', '1448'], list: 'PL1h40GIVm4MO1i5oWwRKZNJOfdvUrYe3L' },
+  { name: 'Basim Karbalaei', alias: ['basim', 'basem', 'bassem', 'karbalaei', 'karbalai', 'باسم الكربلائي'], list: 'PLF_m-6AWZP46WHabfgwfGljzH6kjJmZKc' },
+  { name: 'Anime mix', alias: ['anime', 'anime songs', 'anime music', 'anime openings', 'openings'], videos: ["_6KZI74zKfE", "Y27hMeRCYzA", "5C8yvJUVB-0", "aaZq6SXXNt4", "q-5JeRvotPE", "ROJx29cyQmg", "5zSx8QD-fkA", "iYZIUtDAFIw", "yu0HjPzFYnY", "9aJVr5tTTWk", "v1YojYU5nPQ", "XhIA35OAIw4", "jlwOlzVK5kY", "3SDBTVcBUVs", "Dbzlte_EaWQ", "JY9FLZDicLQ", "-t5--PiJsWo", "pmanD_s7G3U", "4DxL6IKmXx4", "tLQLa6lM3Us", "yGcm81aaTHg", "Jb6Zlg30rgk", "4o6wKKUB4z8", "1a3b7ZpUcn4", "MLfMrBfqCu8", "_JwYgd4zHvU", "4NXIYkwKdt8", "9vx69Pe7Ncs", "Bd9rnGXLNtM", "BXQLrkW33f0", "DXo_xX_Hqro", "8OkpRK2_gVs", "CID-sYQNCew", "r1XE8ON8fos", "goXKlOozyx8", "OBqw818mQ1E", "QV5ZBuNJMx0", "wQUH06QRCi4", "9lnh--ZOPyo", "PbWFpzi8C94"] },
+  { name: 'Black Clover', alias: ['black clover', 'asta'], videos: ['_6KZI74zKfE',
+    'Y27hMeRCYzA',
+    '5C8yvJUVB-0',
+    'aaZq6SXXNt4',
+    'q-5JeRvotPE',
+    'ROJx29cyQmg',
+    '5zSx8QD-fkA'] },
+  { name: 'My Hero Academia', alias: ['my hero academia', 'my hero', 'hero academia', 'mha', 'boku no hero', 'all might', 'deku'], videos: ['iYZIUtDAFIw',
+    'yu0HjPzFYnY',
+    '9aJVr5tTTWk',
+    'v1YojYU5nPQ',
+    'XhIA35OAIw4',
+    'jlwOlzVK5kY',
+    '3SDBTVcBUVs',
+    'Dbzlte_EaWQ',
+    'JY9FLZDicLQ',
+    '-t5--PiJsWo'] },
+  { name: 'Demon Slayer', alias: ['demon slayer', 'kimetsu', 'tanjiro'], videos: ['pmanD_s7G3U',
+    '4DxL6IKmXx4',
+    'tLQLa6lM3Us',
+    'yGcm81aaTHg',
+    'Jb6Zlg30rgk',
+    '4o6wKKUB4z8',
+    '1a3b7ZpUcn4'] },
+  { name: 'Fullmetal Alchemist', alias: ['fullmetal', 'full metal', 'alchemist', 'elchemist', 'fma', 'brotherhood', 'edward elric'], videos: ['MLfMrBfqCu8',
+    '_JwYgd4zHvU',
+    '4NXIYkwKdt8',
+    '9vx69Pe7Ncs',
+    'Bd9rnGXLNtM',
+    'BXQLrkW33f0',
+    'DXo_xX_Hqro'] },
+  { name: 'Attack on Titan', alias: ['attack on titan', 'aot', 'shingeki', 'titan', 'eren'], videos: ['8OkpRK2_gVs',
+    'CID-sYQNCew',
+    'r1XE8ON8fos',
+    'goXKlOozyx8',
+    'OBqw818mQ1E',
+    'QV5ZBuNJMx0',
+    'wQUH06QRCi4',
+    '9lnh--ZOPyo',
+    'PbWFpzi8C94'] },
+  { name: 'Top anime openings', alias: ['top anime', 'best anime openings', 'more anime'], list: 'PL9nNaQ4CBr3ZlgiJVfRSC5QuoawT6aowR' },
+  { name: 'Focus', alias: ['focus', 'focus music', 'study', 'study music', 'concentration', 'concentrate', 'deep focus'], list: 'PLOzlQzU-yr65nTKt7tEbHBnnd0AiGJoqZ' },
+  { name: 'Lofi', alias: ['lofi', 'lo-fi', 'lo fi', 'chill', 'chill music', 'relax', 'relaxing'], list: 'PLaOySVN2yqz-vctQWFEm19t7TReq6gMYu' },
+  { name: 'Building and working', alias: ['building', 'build', 'building songs', 'work', 'working', 'work music', 'productivity', 'coding', 'making'], list: 'PLfzxR9TEHkQfFPjC1wfveaO1r81gx-6eL' },
+  { name: 'Workout', alias: ['workout', 'gym', 'training', 'exercise', 'motivation', 'pump'], list: 'PLTFCM8gfGxuGwVtLFlpSAaewAJ1BKTm6c' },
+  { name: 'Nice songs', alias: ['nice songs', 'good songs', 'popular', 'hits', 'best songs', 'top songs', 'pop'], list: 'PLplXQ2cg9B_qrCVd1J_iId5SvP8Kf_BfS' },
+  { name: 'Top hits 2026', alias: ['new songs', 'latest songs', 'charts', 'top hits', 'trending', '2026'], list: 'PL3-sRm8xAzY999ARkg8XztLMO-IikrsQw' },
+];
+try { const all = loadPl(); if (all['My playlist']?.v === 1) { delete all['My playlist']; localStorage.setItem(PL_KEY, JSON.stringify(all)); } } catch { /* storage blocked */ }
 
 /** A playlist link opened as …/bytestein/#playlist=<link>&name=<name> is added (handy for links from a phone). */
 export function addFromHash() {
