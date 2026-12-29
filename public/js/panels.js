@@ -18,7 +18,7 @@ export const LAYOUT = {
   battery: { x: 872, y: 466, w: 356, h: 171, r: 24 }, // wide enough to hold the floating headset on its left
   caption: { x: 380, y: 452, w: 500, h: 78 },
   sphere: { cx: 630, cy: 320, r: 122 },
-  headset: { cx: 985, cy: 556, w: 140 },
+  headset: { cx: 968, cy: 538, w: 140 },
   globe: { cx: 1115, cy: 370, r: 110 },
   window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
 };
