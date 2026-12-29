@@ -42,10 +42,12 @@ export function buildDashboard(actions) {
   // ---------------- A. header capsule + live clock ----------------
   mk('header', {
     draw(ctx, T, p) {
-      text(ctx, 'BYTESTEIN', 155, 41, { size: 30, font: 'Michroma', weight: 400, spacing: 3.2, color: T.text, align: 'center' });
+      const showLock = state.xr.active || !prefs.followMe;
+      // with the lock showing, the name moves a little left so the two never touch
+      text(ctx, 'BYTESTEIN', showLock ? 143 : 155, 41, { size: showLock ? 27 : 30, font: 'Michroma', weight: 400, spacing: showLock ? 2.8 : 3.2, color: T.text, align: 'center' });
       // tap BYTESTEIN to lock the dashboard in place (or unlock it); the lock shows which
       p.region('lock', 0, 0, p.w, p.h, () => actions.toggleLock());
-      if (state.xr.active || !prefs.followMe) icon(ctx, prefs.followMe ? 'lock-open' : 'lock', 276, 21, 18, prefs.followMe ? T.textFaint : T.text, 2);
+      if (showLock) icon(ctx, prefs.followMe ? 'lock-open' : 'lock', 277, 21, 16, prefs.followMe ? T.textFaint : T.text, 2);
     },
   });
   mk('clock', {
