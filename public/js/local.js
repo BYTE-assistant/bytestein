@@ -7,9 +7,11 @@ import { makeFile } from './office-local.js';
 
 const GROQ = 'https://api.groq.com/openai/v1';
 const FISH = 'https://api.fish.audio/v1/tts';
+// Google's Gemini, through its OpenAI-compatible endpoint (the same request shape as Groq). Allows web pages (CORS).
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/openai';
 const KEYS = 'bytestein.local.keys', MEM = 'bytestein.local.memory', REM = 'bytestein.local.reminders',
   CONV = 'bytestein.local.conversation', USAGE = 'bytestein.local.usage';
-const DEFAULTS = { groq: '', fish: '', voice: '', fishModel: 's2.1-pro-free', ttsProvider: 'fish',
+const DEFAULTS = { groq: '', gemini: '', brain: 'auto', geminiModel: 'gemini-flash-lite-latest', fish: '', voice: '', fishModel: 's2.1-pro-free', ttsProvider: 'fish',
   chatModel: 'openai/gpt-oss-120b', visionModel: 'qwen/qwen3.8-27b', sttModel: 'whisper-large-v3-turbo', title: 'Mahdi Sir' };
 
 // ------------------------------------------------------------------ small storage helpers
@@ -21,6 +23,8 @@ const nowIso = () => new Date().toISOString();
 export function keys() { return { ...DEFAULTS, ...load(KEYS, {}) }; }
 export function saveKeys(k) { save(KEYS, { ...keys(), ...k }); }
 export const ready = () => !!keys().groq;
+/** Which AI thinks: Gemini when there's a Gemini key (unless Groq was chosen), else Groq. Groq always does the hearing. */
+export const brainName = (k = keys()) => (k.gemini && k.brain !== 'groq' ? 'gemini' : 'groq');
 
 /** One-time setup link: …/bytestein/#setup=<base64 JSON>. The part after # never leaves the headset. */
 export function takeSetupFromHash() {
@@ -29,7 +33,7 @@ export function takeSetupFromHash() {
   try {
     const k = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
     const pick = {};
-    for (const f of ['groq', 'fish', 'voice']) if (typeof k[f] === 'string') pick[f] = k[f].trim();
+    for (const f of ['groq', 'gemini', 'fish', 'voice']) if (typeof k[f] === 'string') pick[f] = k[f].trim();
     saveKeys(pick);
   } catch { /* bad link: ignore */ }
   history.replaceState(null, '', location.pathname + location.search); // wipe the keys from the address bar
@@ -53,8 +57,10 @@ const COUNT = 'bytestein.local.count', FREE_DAILY = { 'openai/gpt-oss-120b': 100
 const day = () => new Date().toLocaleDateString('en-CA');
 function count(model, status) {
   const c = load(COUNT, {});
-  const today = c.day === day() ? c : { day: day(), n: 0, vision: 0 };
-  if (model === keys().chatModel) today.n++; else today.vision++;
+  const today = c.day === day() ? c : { day: day(), n: 0, vision: 0, gemini: 0 };
+  if (model === 'gemini') today.gemini = (today.gemini || 0) + 1;
+  else if (model === keys().chatModel) today.n++; else today.vision++;
+  if (status === 429 && model === 'gemini') { today.geminiLimitedAt = Date.now(); save(COUNT, today); return; }
   if (status === 429) today.limitedAt = Date.now();
   save(COUNT, today);
 }
@@ -70,6 +76,13 @@ function record(model, h, status) {
 }
 function usageSnapshot() {
   const u = load(USAGE, null);
+  const kk = keys();
+  if (brainName(kk) === 'gemini') { // Gemini thinks; Groq still hears and searches
+    const c = load(COUNT, {}), today = c.day === day();
+    return { known: false, counted: true, provider: 'Gemini', model: kk.geminiModel, used: today ? c.gemini || 0 : 0, dailyLimit: null,
+      note: `Counted on this headset · Groq: ${today ? c.n || 0 : 0} of 100 (hearing is separate)`,
+      limitedRecently: today && c.geminiLimitedAt && Date.now() - c.geminiLimitedAt < 120_000 };
+  }
   if (!u) {
     const c = load(COUNT, {}), m = keys().chatModel;
     const n = c.day === day() ? c.n : 0;
@@ -171,6 +184,49 @@ async function groq(path, init, model) {
   record(model, r.headers, r.status);
   return r;
 }
+/** One Gemini request, with a time limit: if Gemini is slow or busy, BYTESTEIN answers with Groq instead. */
+const GEMINI_ERR = 'bytestein.local.geminiError';
+async function gemini(path, body, ms = 15000) {
+  const k = keys(), ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(GEMINI + path, { method: 'POST', signal: ac.signal,
+      headers: { Authorization: `Bearer ${k.gemini}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    count('gemini', r.status);
+    if (!r.ok) {
+      const t2 = await r.text();
+      let why = t2.slice(0, 200);
+      try { const j = JSON.parse(t2); why = (Array.isArray(j) ? j[0] : j).error?.message || why; } catch { /* keep text */ }
+      save(GEMINI_ERR, { at: Date.now(), status: r.status, message: why.slice(0, 200) });
+      return { ok: false, status: r.status, text: t2 };
+    }
+    save(GEMINI_ERR, null);
+    return { ok: true, json: await r.json() };
+  } catch (e) {
+    save(GEMINI_ERR, { at: Date.now(), status: 0, message: ac.signal.aborted ? `no answer within ${ms / 1000} seconds` : 'could not connect' });
+    return { ok: false, status: 0, text: String(e) };
+  } finally { clearTimeout(t); }
+}
+export const geminiProblem = () => load(GEMINI_ERR, null);
+
+/** Web search for Gemini: Groq looks it up (its built-in browser search) and returns what it found, with sources. */
+async function webSearch(query, ctx) {
+  const k = keys();
+  const r = await groq('/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    model: k.chatModel, reasoning_effort: 'low', max_completion_tokens: 2048, tools: [{ type: 'browser_search' }], tool_choice: 'required',
+    messages: [{ role: 'system', content: `Search the web for the query and report the relevant, current facts in a few short paragraphs. Today is ${new Date().toDateString()}. Only state what the sources say.` },
+      { role: 'user', content: query }] }) }, k.chatModel);
+  if (!r.ok) return { error: `web search unavailable (${r.status})` };
+  const msg = (await r.json()).choices[0].message;
+  ctx.searched = true;
+  const found = sourcesFrom(msg.executed_tools);
+  ctx.webSources.push(...found);
+  return { findings: (msg.content || '').replace(CITE, '').replace(THINK, '').trim().slice(0, 6000), sources: found.slice(0, 8) };
+}
+const WEB_TOOL = { type: 'function', function: { name: 'web_search', description: 'Search the web for current or factual information (news, prices, scores, weather elsewhere, facts you are unsure of). Returns findings and source links.',
+  parameters: { type: 'object', properties: { query: { type: 'string', description: 'What to search for' } }, required: ['query'] } } };
+// Groq rejects fields it doesn't know, such as Gemini's thought signatures on tool calls.
+const forGroq = (ms) => ms.map((m) => (m.tool_calls ? { ...m, tool_calls: m.tool_calls.map(({ extra_content, ...x }) => x) } : m));
+
 // How long Groq asks us to wait. Browsers can't read its retry headers, but the error message says it too: "try again in 7.66s".
 const waitFor = (r, body = '') => {
   const ra = +r.headers.get('retry-after');
@@ -211,7 +267,7 @@ const HEADSET_NOTES = `
 # Headset-only mode
 - You are running entirely on the user's headset, with no BYTESTEIN server. Email, calendars, tasks, Canva and PDF files are not available in this mode: if the user asks for them, say in one sentence that they need the BYTESTEIN server on a computer, then offer what you can do.
 - Word, PowerPoint and Excel files are created on the headset and saved in Files.
-- You cannot open a specific web page yourself here; use browser_search to look things up.`;
+- You cannot open a specific web page yourself here; use your web search (browser_search or web_search) to look things up.`;
 const CITE = /【[^】]*】/g, URL_LINE = /URL:\s*(?:\n?L\d+:\s*)?(https?:\/\/\S+)/g, THINK = /<think>[\s\S]*?<\/think>/g;
 
 function pickTools(text, voiceOnly) {
@@ -264,6 +320,7 @@ function figuresFromUser(slides, userText) {
 
 async function runTool(name, a, ctx) {
   switch (name) {
+    case 'web_search': return webSearch(String(a.query || ''), ctx);
     case 'ui_action': ctx.actions.push(a); return { done: true };
     case 'show_card': ctx.cards.push(a); return { shown: true };
     case 'remember': return memory.add(a.text, a.category);
@@ -320,9 +377,18 @@ async function chat({ text, device = {}, image }, extra = '') {
   const tools = pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly);
   const k = keys(), sources = [];
   let reply = '', search = true, waited = 0, bad = 0, trimmed = false;
+  let useG = brainName(k) === 'gemini'; // Gemini first; if it's busy, slow or refuses, Groq answers this turn
+  ctx.webSources = [];
   const fail = (msg) => { c.messages.length = base; conv.set(c); return turnResult(msg, ctx); };
   for (let step = 0; step < 14; step++) {
-    const body = { model: k.chatModel, messages: [{ role: 'system', content: BRAIN.systemPrompt + HEADSET_NOTES }, ...windowOf(c.messages)],
+    let msg;
+    if (useG) {
+      const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'low', max_tokens: 8192, tool_choice: 'auto',
+        messages: [{ role: 'system', content: BRAIN.systemPrompt + HEADSET_NOTES }, ...windowOf(c.messages)], tools: [WEB_TOOL, ...tools] });
+      msg = g.ok ? g.json.choices?.[0]?.message : null;
+      if (!msg) { console.warn('Gemini unavailable, answering with Groq:', g.status, (g.text || '').slice(0, 200)); useG = false; continue; }
+    } else {
+    const body = { model: k.chatModel, messages: [{ role: 'system', content: BRAIN.systemPrompt + HEADSET_NOTES }, ...forGroq(windowOf(c.messages))],
       tools: [...(search ? [{ type: 'browser_search' }] : []), ...tools], tool_choice: 'auto', max_completion_tokens: 8192 };
     if (k.chatModel.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
     let r;
@@ -356,12 +422,17 @@ async function chat({ text, device = {}, image }, extra = '') {
       console.warn('Groq error', r.status, t.slice(0, 300));
       return fail(`Something went wrong on my side (${r.status}). Please try again.`);
     }
-    const msg = (await r.json()).choices[0].message;
+    msg = (await r.json()).choices[0].message;
+    }
     if (msg.executed_tools?.length) ctx.searched = true;
     for (const s of sourcesFrom(msg.executed_tools)) if (!sources.some((x) => x.url === s.url)) sources.push(s);
     const calls = msg.tool_calls || [];
     const entry = { role: 'assistant', content: msg.content || '' };
-    if (calls.length) entry.tool_calls = calls.map((x) => ({ id: x.id, type: 'function', function: { name: x.function.name, arguments: x.function.arguments || '{}' } }));
+    if (calls.length) entry.tool_calls = calls.map((x) => {
+      x.id = x.id || 'call_' + uid();
+      // Gemini signs its tool calls; the signature has to go back with them
+      return { id: x.id, type: 'function', function: { name: x.function.name, arguments: x.function.arguments || '{}' }, ...(x.extra_content ? { extra_content: x.extra_content } : {}) };
+    });
     c.messages.push(entry);
     reply = msg.content || '';
     if (!calls.length) break;
@@ -375,6 +446,7 @@ async function chat({ text, device = {}, image }, extra = '') {
     calls.forEach((x, i) => c.messages.push({ role: 'tool', tool_call_id: x.id, content: results[i].slice(0, 120000) }));
     reply = '';
   }
+  for (const s of ctx.webSources) if (!sources.some((x) => x.url === s.url)) sources.push(s);
   if (sources.length) ctx.cards.push({ title: 'Sources', items: sources.slice(0, 12).map((s) => ({ title: s.title, url: s.url })) });
   reply = reply.replace(THINK, '').replace(CITE, '').replace(/\s{2,}/g, ' ').trim() || 'Done.';
   c.transcript.push({ role: 'user', text, ts: nowIso() }, { role: 'assistant', text: reply, ts: nowIso() });
@@ -388,7 +460,12 @@ async function look(text, image, ctx, c) {
   const system = BRAIN.personality + `\n\n# Your eyes\nThe image is a photo just taken by the user's headset camera, showing what is in front of them. Answer their question about it in 1 to 4 short spoken sentences: no lists, no markdown. Read any text they ask about exactly as written. Describe only what you can actually see; if something is unclear, say so. Address the user as ${k.title}.`;
   const url = image.startsWith('data:') ? image : 'data:image/jpeg;base64,' + image;
   let reply;
-  try {
+  const ask = [{ role: 'system', content: system }, { role: 'user', content: [{ type: 'text', text }, { type: 'image_url', image_url: { url } }] }];
+  if (brainName(k) === 'gemini') {
+    const g = await gemini('/chat/completions', { model: k.geminiModel, max_tokens: 500, reasoning_effort: 'low', messages: ask }, 20000);
+    if (g.ok) reply = (g.json.choices?.[0]?.message?.content || '').trim() || null;
+  }
+  if (!reply) try {
     const r = await groq('/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: k.visionModel, max_completion_tokens: 500, temperature: 0.4,
       messages: [{ role: 'system', content: system }, { role: 'user', content: [{ type: 'text', text }, { type: 'image_url', image_url: { url } }] }] }) }, k.visionModel);
     if (r.status === 429) reply = `My eyes need a moment, ${k.title}: Groq's usage limit is full. Ask me again in about ${Math.max(1, Math.round(waitFor(r, await r.text())))} seconds.`;
@@ -485,7 +562,7 @@ function ttsTicket({ text }) {
 // ------------------------------------------------------------------ the router: same paths and replies as the server
 const capabilities = () => {
   const k = keys();
-  return { brain: 'groq', local: true, ai: !!k.groq, model: k.chatModel, vision: !!k.groq,
+  return { brain: brainName(k), local: true, ai: !!k.groq, model: brainName(k) === 'gemini' ? k.geminiModel : k.chatModel, vision: !!k.groq,
     stt: { provider: 'groq', ready: !!k.groq }, tts: { provider: k.fish ? k.ttsProvider : 'browser', voice: k.voice, ready: true },
     google: false, microsoft: false, canva: false, search: k.groq ? 'groq' : null, userTitle: k.title,
     integrations: integrations() };
