@@ -47,6 +47,7 @@ export const state = {
   messages: null, // {connected, unread, latest}
   todos: [], // today's to-do list (todos.js)
   music: null, // what's playing (music.js)
+  travel: null, // the 360° place you're in (travel.js): { place, items, index, mode }
   playlists: [],
   usage: null, // AI limits left, as the provider reports them
   weather: null,

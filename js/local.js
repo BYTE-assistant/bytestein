@@ -225,6 +225,10 @@ const WEB_TOOL = { type: 'function', function: { name: 'web_search', description
 const IMAGE_TOOL = { type: 'function', function: { name: 'make_image', description: 'Create a picture (art, illustration, logo idea, wallpaper, photo-style image) from a description, with Gemini. The image is saved in Files and shown to the user.',
   parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'A detailed description of the image: subject, style, colours, composition' }, title: { type: 'string', description: 'A short file name' } }, required: ['prompt'] } } };
 
+// Immersive 360° views of real places (travel.js finds real photos on Wikimedia Commons).
+const TRAVEL_TOOL = { type: 'function', function: { name: 'visit_place', description: 'Take Mahdi into an immersive 360° view of a real place: a city, district, landmark or natural site anywhere in the world. Use it whenever he wants to go to, see, visit or be somewhere. Afterwards reply with only one short welcoming sentence; the real photo and its credit are shown around him.',
+  parameters: { type: 'object', properties: { place: { type: 'string', description: 'The place in English, as specific as he said it, e.g. "Eiffel Tower", "Shibuya Crossing", "Beirut"' } }, required: ['place'] } } };
+
 // The headset's own calendar (calendar.js): Gemini turns "dentist next Tuesday at 4" into an event.
 const CAL_TOOLS = [
   { type: 'function', function: { name: 'add_event', description: "Add an event to the user's calendar on this headset. Work out the date from today's date in the device context; give start (and end, if known) as local ISO-8601 with the time-zone offset, e.g. 2026-12-30T16:00:00+02:00. If an appointment has no time, ask for it; birthdays and holidays are all_day. BYTESTEIN reminds the user before it (remind_minutes, default 15) and when it starts.",
@@ -337,6 +341,7 @@ async function runTool(name, a, ctx) {
   switch (name) {
     case 'web_search': return webSearch(String(a.query || ''), ctx);
     case 'make_image': return makeImage(a, ctx);
+    case 'visit_place': ctx.actions.push({ type: 'travel', place: a.place }); return { opening: a.place, note: 'The immersive view is opening now.' };
     case 'add_event': { const e = calendar.add({ title: a.title, start: a.start, end: a.end, allDay: a.all_day, location: a.location, remind: a.remind_minutes ?? 15, notes: a.notes }); ctx.actions.push({ type: 'open_view', view: 'calendar', day: e.start }); return { added: fmtEvent(e) }; }
     case 'list_events': return { events: calendar.between(a.from, a.to).map(fmtEvent) };
     case 'update_event': return { updated: fmtEvent(calendar.update(a.id, { ...a, remind: a.remind_minutes })) };
@@ -394,7 +399,7 @@ async function chat({ text, device = {}, image }, extra = '') {
   }
   const base = c.messages.length;
   c.messages.push({ role: 'user', content: contextBlock(device) + (extra ? '\n' + extra : '') + '\n\n' + text });
-  const tools = [WEB_TOOL, IMAGE_TOOL, ...CAL_TOOLS, ...pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly)];
+  const tools = [WEB_TOOL, IMAGE_TOOL, TRAVEL_TOOL, ...CAL_TOOLS, ...pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly)];
   const k = keys();
   let reply = '', tries = 0;
   const fail = (msg) => { c.messages.length = base; conv.set(c); return turnResult(msg, ctx); };

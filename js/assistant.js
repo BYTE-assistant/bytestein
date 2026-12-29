@@ -83,6 +83,7 @@ export class Assistant {
     if (await this.calendarCommand(command)) return; // instant: "what's on my calendar tomorrow"
     if (await this.weatherCommand(command)) return; // instant: "what's the weather", "will it rain tomorrow"
     if (await this.folderCommand(command)) return; // instant: "open my photos", "open the presentation you made"
+    if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
     const name = openCommand(command);
     const app = name && findApp(name);
     if (app) return this.openApp(app, command); // instant: no AI round trip
@@ -143,6 +144,53 @@ export class Assistant {
     await say(`Here's your ${r.name} playlist, ${this.title}: ${r.songs.length} songs, starting with ${r.songs[0].replace(' - ', "'s ")}.`);
     await started;
     return true;
+  }
+
+  /** Immersive places: "take me to Tokyo", "another view", "where am I?", "take me home". */
+  async travelCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '');
+    const here = state.travel;
+    if (here) {
+      if (/\b(take me (back|home)|bring me (back|home)|go (back|home)|back (home|to (the )?dashboard)|exit|leave( here)?|stop (the )?(tour|view|travel)|i'?m done|return)\b/.test(c)) {
+        this.caption(command, 'user'); this.ui.travel('home');
+        const m = `Welcome back, ${this.title}.`; this.caption(m); await this.voice.speak(m); return true;
+      }
+      if (/\b(next|another|different|other)\s+(view|place|spot|photo|angle|one|location)\b|\bshow me more\b/.test(c)) {
+        this.caption(command, 'user');
+        const r = await this.ui.travel('next');
+        const m = r.ok ? `${r.item.name}.` : r.error === 'only' ? `That's the only 360° view I found of ${here.place}, ${this.title}.` : `I couldn't load another view, ${this.title}.`;
+        this.caption(m); await this.voice.speak(m); return true;
+      }
+      if (/\bwhere am i\b|\bwhat (is this|am i looking at)\b|\bwhere is this\b/.test(c)) {
+        const it = here.items?.[here.index];
+        if (!it) return false;
+        this.caption(command, 'user');
+        const m = `You're in ${here.place}: ${it.name}. Photo by ${it.artist}.`; this.caption(m); await this.voice.speak(m); return true;
+      }
+    }
+    const m = c.match(/\b(?:take me to|bring me to|travel to|teleport me to|transport me to|fly me to|go to|let'?s go to|visit|i want to (?:go to|see|visit|be in)|immersive view of|show me (?:a 360 (?:view )?of|360 of|an immersive view of)|put me in)\s+(.+)/);
+    if (!m) return false;
+    let place = m[1].replace(/\b(please|now|byte|bytestein|in (360|vr|virtual reality|immersive( view)?)|immersive(ly)?)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    place = place.replace(/^(the city of|the|a|an)\s+/, '');
+    if (!place || /^(sleep|bed|settings|files|browser|apps|music|my |the dashboard|home|calendar|weather)/.test(place)) return false;
+    place = place.replace(/\b\w/g, (ch) => ch.toUpperCase());
+    this.caption(command, 'user');
+    await this.travelTo(place);
+    return true;
+  }
+
+  /** Go to a place; also used when the AI decides to take you somewhere (speak: false, it already replied). */
+  async travelTo(place, { speak = true } = {}) {
+    set({ assistant: 'thinking' });
+    const r = await this.ui.travel('go', place);
+    set({ assistant: state.sleep ? 'sleep' : 'listening' });
+    let m;
+    if (r.ok) m = speak ? `Welcome to ${place}, ${this.title}. ${r.item.name}.` : null;
+    else if (r.error === 'cancelled') return;
+    else if (r.error === 'none') m = `I couldn't find a real 360° photo of ${place}, ${this.title}. Try a bigger city or a famous landmark there.`;
+    else if (r.error === 'load') m = `The 360° photos of ${place} wouldn't load, ${this.title}. Check the internet connection.`;
+    else m = `${r.error} ${this.title}.`;
+    if (m) { this.caption(m); await this.voice.speak(m); }
   }
 
   /** Questions about the headset's calendar, answered at once. Adding, moving or deleting goes to the AI, which understands dates. */
@@ -421,6 +469,7 @@ export class Assistant {
 
   sleep() {
     this.abort?.abort();
+    if (state.travel) this.ui.travel('home');
     this.ui.closeWindow();
     set({ sleep: true, assistant: 'sleep', caption: '', status: 'SLEEP MODE · SAY “GOOD MORNING, BYTESTEIN”' });
     this.voice.applyMute();
