@@ -15,6 +15,7 @@ import { get, post, getKey, setKey, ApiError, setLocalMode } from './api.js';
 import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash } from './local.js';
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
 import { initToday } from './today.js';
+import { wall } from './time.js';
 import * as todos from './todos.js';
 
 const $ = (id) => document.getElementById(id);
@@ -253,6 +254,7 @@ function start() {
   on('battery', () => dirty('battery'));
   on('usage', () => dirty('screen'));
   on('weather', () => dirty('screen'));
+  on('tz', () => { dirty('clock', 'screen'); applyTheme(); }); // the clock follows your location's time zone
   on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon); });
   on('messages', () => dirty('messages'));
   on('todos', () => { dirty('messages'); if (windows.view === 'todos') windows.refresh(); });
@@ -305,7 +307,7 @@ function layout() {
   const place = xr ? placementXR : placement;
   const sp = LAYOUT.sphere, a = place(sp.cx, sp.cy, xr ? R : R * 1.2, s);
   sphere.group.position.copy(a.position);
-  sphere.group.scale.setScalar(sp.r * a.pxToM * 0.94);
+  sphere.group.scale.setScalar(sp.r * a.pxToM * (xr ? 1.06 : 0.94));
   sphere.group.lookAt(0, 0, 0);
   const hs = LAYOUT.headset, b = place(hs.cx, hs.cy, xr ? R : R * 0.97, s);
   headset.position.copy(b.position);
@@ -335,7 +337,7 @@ function effectiveTheme() {
   if (state.sleep) return 'dark';
   if (prefs.theme !== 'auto') return prefs.theme;
   const toMin = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
-  const now = new Date(), cur = now.getHours() * 60 + now.getMinutes();
+  const now = wall(), cur = now.getHours() * 60 + now.getMinutes();
   const L = toMin(prefs.autoTheme.lightAt), D = toMin(prefs.autoTheme.darkAt);
   const light = L < D ? cur >= L && cur < D : cur >= L || cur < D;
   return light ? 'light' : 'dark';

@@ -37,7 +37,7 @@ export const THEMES = {
 // In the headset the same look, tuned to read clearly over a real (often bright) room without glare: the smoky glass
 // is a little denser behind the text, the text slightly crisper. Same colours, shapes and layout.
 THEMES.lightXR = { ...THEMES.light, glassA: 'rgba(118,114,110,0.50)', glassB: 'rgba(62,58,55,0.46)', sheen: 'rgba(255,255,255,0.20)',
-  textDim: 'rgba(255,255,255,0.93)', textFaint: 'rgba(255,255,255,0.76)', textShadow: 'rgba(0,0,0,0.5)', stroke: 'rgba(255,255,255,0.86)' };
+  textDim: 'rgba(255,255,255,0.93)', textFaint: 'rgba(255,255,255,0.76)', textShadow: 'rgba(0,0,0,0.5)', stroke: 'rgba(255,255,255,0.66)' };
 THEMES.darkXR = { ...THEMES.dark, glassA: 'rgba(96,96,104,0.50)', glassB: 'rgba(40,40,46,0.56)',
   textDim: 'rgba(255,255,255,0.84)', textFaint: 'rgba(255,255,255,0.62)' };
 
@@ -120,7 +120,7 @@ export function drawGlass(ctx, x, y, w, h, r, T, { shadow = true, strength = 1 }
   ctx.stroke();
   // neon corners: the rim glows bright white at the top-left and bottom-right corners and fades along the edges
   if (T.neon) {
-    const reach = Math.min(Math.max(w, h) * 0.6, 330);
+    const reach = Math.min(Math.max(w, h) * 0.4, 200); // bright at the corners, a fine line along the edges
     const corner = (cx, cy, k) => {
       const gl = ctx.createRadialGradient(cx, cy, 0, cx, cy, reach * k);
       gl.addColorStop(0, `rgba(255,255,255,${T.neon})`);
@@ -130,8 +130,8 @@ export function drawGlass(ctx, x, y, w, h, r, T, { shadow = true, strength = 1 }
       ctx.strokeStyle = gl;
       ctx.save();
       ctx.shadowColor = `rgba(255,255,255,${0.9 * T.neon})`;
-      ctx.shadowBlur = 16; // the glow
-      ctx.lineWidth = 3.2;
+      ctx.shadowBlur = 11; // the glow
+      ctx.lineWidth = 2.6;
       ctx.stroke();
       ctx.shadowBlur = 6;
       ctx.stroke();
