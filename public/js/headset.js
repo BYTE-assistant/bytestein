@@ -87,7 +87,27 @@ function shadowTex() {
   return new THREE.CanvasTexture(c);
 }
 
-export function buildHeadset(renderer) {
+/** The floating headset: the user's own reference photo, cut out, so it looks exactly like it. */
+export function buildHeadset() {
+  const root = new THREE.Group();
+  const W = 1.5, H = W * 575 / 807; // the photo's proportions
+  const tex = new THREE.TextureLoader().load(new URL('../assets/headset.png', import.meta.url).href);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const img = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+  img.renderOrder = 2;
+  root.add(img);
+  if (typeof document !== 'undefined') { // soft shadow underneath so it floats in the room
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.9, 0.22), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, opacity: 0.45, toneMapped: false }));
+    sh.position.set(0.02, -H / 2 - 0.06, -0.01);
+    sh.renderOrder = 1;
+    root.add(sh);
+  }
+  return root;
+}
+
+/** The earlier 3D model built from shapes (kept for reference, no longer shown). */
+export function buildHeadsetModel(renderer) {
   const root = new THREE.Group();
   const g = new THREE.Group();
   root.add(g);
