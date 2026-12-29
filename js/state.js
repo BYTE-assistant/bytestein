@@ -5,6 +5,8 @@ const defaults = {
   theme: 'light', // light (main look) | dark | auto
   autoTheme: { lightAt: '07:00', darkAt: '19:00' },
   bargeIn: true,
+  voiceLock: false, // only the voice set up in Settings → Voice is obeyed (voicelock.js)
+  voiceLockThreshold: 0.85,
   voiceOnly: true, // answers are spoken only; no reply text on screen
   micMuted: false,
   locationEnabled: true,
@@ -47,7 +49,7 @@ export const state = {
   usage: null, // AI limits left, as the provider reports them
   weather: null,
   caps: null,
-  local: false, // headset-only mode: no BYTESTEIN server, the headset calls Groq and Fish Audio itself (local.js)
+  local: false, // headset-only mode: no BYTESTEIN server, the headset calls Gemini and Fish Audio itself (local.js)
   window: null, // currently open window id
   pending: [],
   conversationOpenUntil: 0,

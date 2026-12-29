@@ -1,6 +1,7 @@
 // Voice engine: microphone, voice-activity detection, speech-to-text upload, speech playback, barge-in.
 import { state, set, prefs } from './state.js';
 import { api } from './api.js';
+import * as lock from './voicelock.js';
 
 const PREROLL_S = 0.35, END_SILENCE_S = 0.75, MAX_UTTER_S = 20, MIN_SPEECH_S = 0.35;
 
@@ -147,11 +148,15 @@ export class Voice {
     this.abortRecording();
     if (state.assistant === 'hearing') set({ assistant: 'listening' });
     if (voiced < MIN_SPEECH_S) return;
-    const wav = encodeWav(chunks, this.sampleRate, 16000);
+    const pcm = resample(chunks, this.sampleRate, 16000);
+    if (this.capture) { this.capture(pcm, voiced); return; } // voice lock setup is recording a sample
+    const wav = encodeWav(pcm, 16000);
     const form = new FormData();
     form.append('audio', new Blob([wav], { type: 'audio/wav' }), 'speech.wav');
     try {
-      const r = await api('/api/stt', { method: 'POST', form });
+      // the voice check runs on the headset at the same time as speech recognition
+      const [r, who] = await Promise.all([api('/api/stt', { method: 'POST', form }), lock.active() ? lock.check(pcm).catch((e) => { console.warn('voice lock', e); return { ok: true }; }) : { ok: true }]);
+      if (!who.ok) { console.info('voice lock: not the owner', who.score?.toFixed(3)); set({ voiceLock: { status: 'rejected', score: who.score, at: Date.now() } }); return; }
       if (!r.noise && r.text) this.onUtterance(r.text);
     } catch (e) {
       console.warn('STT failed', e);
@@ -254,20 +259,25 @@ export function splitSentences(text) {
   return out;
 }
 
-function encodeWav(chunks, inRate, outRate) {
+/** Joins the recorded chunks and converts them to 16 kHz mono (Float32, -1..1). */
+function resample(chunks, inRate, outRate) {
   const len = chunks.reduce((a, c) => a + c.length, 0);
   const data = new Float32Array(len);
   let o = 0;
   for (const c of chunks) { data.set(c, o); o += c.length; }
-  const ratio = inRate / outRate, outLen = Math.floor(len / ratio);
-  const pcm = new Int16Array(outLen);
+  const ratio = inRate / outRate, outLen = Math.floor(len / ratio), out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const start = Math.floor(i * ratio), end = Math.min(len, Math.floor((i + 1) * ratio));
     let s = 0;
     for (let j = start; j < end; j++) s += data[j];
-    const v = Math.max(-1, Math.min(1, s / Math.max(1, end - start)));
-    pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    out[i] = Math.max(-1, Math.min(1, s / Math.max(1, end - start)));
   }
+  return out;
+}
+
+function encodeWav(f32, outRate) {
+  const pcm = new Int16Array(f32.length);
+  for (let i = 0; i < f32.length; i++) { const v = f32[i]; pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
   const buf = new ArrayBuffer(44 + pcm.byteLength), dv = new DataView(buf);
   const w = (off, str) => [...str].forEach((ch, i) => dv.setUint8(off + i, ch.charCodeAt(0)));
   w(0, 'RIFF'); dv.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVE'); w(12, 'fmt ');

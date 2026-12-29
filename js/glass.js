@@ -51,13 +51,12 @@ export function placement(cx, cy, R, uiScale = 1) {
   return { position: dir.multiplyScalar(R), pxToM };
 }
 
-/** In the headset: the same composition on one gently curved, upright surface R metres away, like a wide glass screen.
- *  Every element is at the same distance, upright and facing you, so nothing slides against anything else when you
- *  move your head, and rows and columns stay lined up exactly as in the design. */
+/** In the headset: every element sits in exactly the direction it has in the reference picture, all at the same
+ *  distance R, upright and turned to face you. So what you see in the headset is the picture itself, at the same
+ *  angles and proportions, and nothing slides against anything else when you move your head. */
 export function placementXR(cx, cy, R, uiScale = 1) {
-  const F = FOCAL / uiScale, k = R / F; // metres per design px (same size at the centre as the flat view)
-  const theta = (cx - CENTER_X) / F; // horizontal position becomes an angle around you
-  return { position: new THREE.Vector3(R * Math.sin(theta), (CENTER_Y - cy) * k, -R * Math.cos(theta)), pxToM: k, yaw: -theta };
+  const { position, pxToM } = placement(cx, cy, R, uiScale);
+  return { position, pxToM, yaw: Math.atan2(-position.x, -position.z) * 0.4 }; // turned partly toward you, as in the picture
 }
 
 export function roundRectPath(ctx, x, y, w, h, r) {
