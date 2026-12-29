@@ -294,7 +294,7 @@ function start() {
   fromLink(1500);
   addEventListener('hashchange', () => fromLink(0));
   on('calendar', () => { if (windows.view === 'calendar') windows.refresh(); });
-  window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); });
+  window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); if (/Tap the play/.test(e.detail)) windows.open('music'); });
   on('xr', () => dirty('passthrough'));
   on('camera', () => dirty('passthrough'));
   on('caption', () => dirty('caption'));

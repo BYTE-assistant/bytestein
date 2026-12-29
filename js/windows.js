@@ -3,7 +3,7 @@ import { Panel, text, wrap, roundRectPath, pillButton } from './glass.js';
 import { WEB_APPS } from './apps.js';
 import { icon } from './icons.js';
 import { state, set, prefs, savePrefs } from './state.js';
-import { get, post, del, openFile } from './api.js';
+import { get, post, del, openFile, isLocal } from './api.js';
 import { deviceInfo, initLocation, initCamera } from './device.js';
 import { zone } from './time.js';
 import { WeatherScene } from './weatherfx.js';
@@ -74,6 +74,8 @@ export class Windows {
 
   // ------------------------------------------------------------ navigation
   open(view, params = {}, { push = false } = {}) {
+    // on the headset alone there is no mail server: “open my messages” opens Gmail in Quest Browser instead of an error
+    if (view === 'messages' && isLocal()) { this.h.openExternal('https://mail.google.com'); return; }
     if (view !== 'voicesetup') this.stopVoiceSetup();
     if (push && this.view) this.stack.push({ view: this.view, params: this.params, scroll: this.scroll });
     else if (!push) this.stack = [];
@@ -298,10 +300,11 @@ export class Windows {
       const res = this.data.results;
       if (!res) return this.para(ctx, T, p, `Searching for “${this.params.q}”…`, y);
       if (!res.results.length) return this.para(ctx, T, p, 'No results.', y);
-      res.results.forEach((r, i) => { y = this.row(ctx, T, p, 'r' + i, y, { iconName: 'globe', title: r.title, subtitle: r.url, h: 48, onClick: () => this.open('browser', { url: r.url }, { push: true }) }); });
-      return this.para(ctx, T, p, `Results via ${res.provider === 'brave' ? 'Brave Search' : 'Claude web search'}.`, y + 4, { size: 11, color: T.textFaint });
+      res.results.forEach((r, i) => { y = this.row(ctx, T, p, 'r' + i, y, { iconName: r.external ? 'external-link' : 'globe', title: r.title, subtitle: r.external ? 'Opens in Quest Browser' : r.url, h: 48,
+        onClick: () => (r.external ? this.h.openExternal(r.url) : this.open('browser', { url: r.url }, { push: true })) }); });
+      return this.para(ctx, T, p, `Results via ${res.provider === 'brave' ? 'Brave Search' : res.provider === 'wikipedia' ? 'Wikipedia (Google opens in Quest Browser)' : 'Claude web search'}.`, y + 4, { size: 11, color: T.textFaint });
     }
-    y = this.para(ctx, T, p, 'Search the web by voice, type a URL in 2D mode, or ask Byte to research a topic. Pages open here in reader view; “Open full page” switches to Quest Browser.', y);
+    y = this.para(ctx, T, p, 'Search by voice or type a site. Pages open here as easy-to-read text; “Open full page” shows the real page in Quest Browser.', y);
     y = this.section(ctx, T, 'Quick links', y);
     ['https://news.google.com', 'https://en.wikipedia.org/wiki/Special:Random', 'https://www.bbc.com/news'].forEach((u, i) => { y = this.row(ctx, T, p, 'q' + i, y, { iconName: 'globe', title: u.replace('https://', ''), h: 38, onClick: () => this.open('browser', { url: u }, { push: true }) }); });
     return y;
@@ -875,7 +878,7 @@ export class Windows {
     const cx = p.w / 2;
     if (m) {
       cb('mprev', cx - 92, 'skip-back', () => M.prev().catch(() => {}));
-      cb('mplay', cx - 40, m.mode === 'paused' ? 'play' : 'pause', () => M.toggle(), true);
+      cb('mplay', cx - 40, m.mode === 'playing' ? 'pause' : 'play', () => (m.mode === 'playing' ? M.pause() : (M.tapPlay(), M.resume())), true); // stuck while loading? a tap starts it
       cb('mnext', cx + 12, 'skip-forward', () => M.next().catch(() => {}));
       cb('mstop', cx + 60, 'square', () => M.stop());
       cb('mvdn', p.w - 84, 'volume-1', () => M.changeVolume(-15));
