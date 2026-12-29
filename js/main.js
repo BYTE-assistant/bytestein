@@ -243,7 +243,10 @@ function start() {
     showCard: (c) => windows.showCard(c),
     travel: (cmd, place) => travel(cmd, place),
     showMap: (z) => showMap(z),
+    lock: (on) => setLocked(on),
     mapOpen: () => windows.view === 'map',
+    slideEditor: () => (windows.view === 'slides' && typeof windows.data.editor === 'object' ? windows.data.editor : null),
+    refreshWindow: () => windows.refresh(),
     mapZoom: (d) => windows.map.zoomBy(d),
     // by voice a window always opens (or stays open); only the nav buttons toggle
     openWindow: (id, params = {}) => (windows.view === id ? windows.open(id, { ...windows.params, ...params }) : openWindow(id, params)),
@@ -760,6 +763,7 @@ function onSessionEnd() {
 }
 
 // ------------------------------------------------------------------ moving panels with the controllers
+const _pinchV = new THREE.Vector3();
 const MOVABLE = () => [...Object.entries(panels), ['window', windows.panel]];
 function grabStart(c) {
   const hit = c.userData.hit;
@@ -797,6 +801,15 @@ function pulse(c, strength, ms) {
   try { c.userData.source?.gamepad?.hapticActuators?.[0]?.pulse(strength, ms); } catch { /* no haptics */ }
 }
 function resetLayout() { savePrefs({ moved: {} }); layout(); }
+
+/** Lock mode: the dashboard stays exactly where it is in your room, so you can walk up to it and touch it.
+ *  Unlocked, it glides back in front of you when you turn or walk. */
+function setLocked(on) {
+  savePrefs({ followMe: !on });
+  following = false;
+  panels.header.dirty = true;
+  return on;
+}
 
 /** Touch: the controller tip or your index fingertip touching a panel presses what's under it, like a touchscreen. */
 const _tip = new THREE.Vector3(), _local = new THREE.Vector3(), _fw = new THREE.Vector3();
@@ -912,8 +925,25 @@ function frame(t, xrFrame) {
       const thumb = c.userData.hand?.joints?.['thumb-tip'];
       if (src.hand && tip && thumb && tip.visible !== false) {
         const d = tip.position.distanceTo(thumb.position);
-        if (!c.userData.pinched && d > 0 && d < 0.015) { c.userData.pinched = true; if (!touched) press(c, hit); }
-        else if (c.userData.pinched && d > 0.03) c.userData.pinched = false;
+        if (!c.userData.pinched && d > 0 && d < 0.015) {
+          c.userData.pinched = true;
+          if (!touched) press(c, hit);
+          // pinching the glass of a panel (not a button) and holding it picks the panel up
+          c.userData.pinchHold = hit?.panel && !hit.region ? { t: performance.now(), panel: hit.panel } : null;
+          c.userData.pinchY = tip.getWorldPosition(_pinchV).y; c.userData.pinchScroll = hit?.panel === windows.panel ? 0 : null;
+        } else if (c.userData.pinched && d > 0.03) {
+          c.userData.pinched = false; c.userData.pinchHold = null;
+          if (c.userData.grab) grabEnd(c); // open your fingers: the panel stays where you put it
+        }
+        // pinch and drag up or down on a window to scroll it, like a phone
+        if (c.userData.pinched && c.userData.pinchScroll != null && !c.userData.grab) {
+          const yNow = tip.getWorldPosition(_pinchV).y, dy = yNow - c.userData.pinchY;
+          c.userData.pinchY = yNow;
+          c.userData.pinchScroll += Math.abs(dy);
+          if (c.userData.pinchScroll > 0.015) { c.userData.pinchHold = null; windows.scrollBy(dy * 1800); }
+        }
+        const ph = c.userData.pinchHold;
+        if (c.userData.pinched && ph && !c.userData.grab && performance.now() - ph.t > 450) { c.userData.pinchHold = null; if (hit?.panel === ph.panel) grabStart(c); }
         c.userData.dot.scale.setScalar(c.userData.pinched ? 0.6 : 1); // the dot shrinks while you pinch
       }
       if (src.hand && tip) hands.push({ pos: new THREE.Vector3().setFromMatrixPosition(tip.matrixWorld), strength: 1 });

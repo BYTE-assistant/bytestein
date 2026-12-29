@@ -8,6 +8,7 @@ import { deviceInfo, initLocation, initCamera } from './device.js';
 import { zone } from './time.js';
 import { WeatherScene } from './weatherfx.js';
 import { MapView } from './mapview.js';
+import { SlideEditor, THEME_LOOK } from './slideedit.js';
 import { weatherIcon, conditionOf } from './today.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, saveKeys, geminiProblem } from './local.js';
@@ -88,6 +89,7 @@ export class Windows {
     const setData = (k, v) => { this.data[k] = v; this.refresh(); };
     try {
       if (view === 'files') setData('files', await get(`/api/files?path=${encodeURIComponent(params.path || '')}`));
+      if (view === 'slides') { setData('editor', null); const ed = await SlideEditor.open(params.path); if (ed) { ed.index = params.slide || 0; ed.onSaved = () => this.refresh(); } setData('editor', ed || 'none'); }
       if (view === 'filepreview') setData('preview', await get(`/api/files/preview?path=${encodeURIComponent(params.path)}`));
       if (view === 'messages') { setData('messages', null); setData('messages', await get('/api/messages/list')); }
       if (view === 'settings') {
@@ -112,7 +114,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', map: 'Map', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', map: 'Map', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -329,7 +331,7 @@ export class Windows {
       ['Open', () => openFile(path, { download: false })],
       ['Summarize', () => this.h.assistant.send(`Read and summarize the file ${path}.`)],
       ['To Google Drive', () => this.h.assistant.send(`Save ${path} to Google Drive (convert to Google format) and give me the link.`)],
-      ['To OneDrive', () => this.h.assistant.send(`Save ${path} to OneDrive and give me the link.`)],
+      /\.pptx$/i.test(path) ? ['Edit slides', () => this.open('slides', { path })] : ['To OneDrive', () => this.h.assistant.send(`Save ${path} to OneDrive and give me the link.`)],
       ['Delete', () => this.h.confirmLocal(`Delete ${path}?`, async () => { await post('/api/files/delete', { path }); this.back(); this.load('files', this.stack.at(-1)?.params || {}); })],
     ];
     btns.forEach(([label, fn], i) => pillButton(ctx, T, p, 'b' + i, 24 + (i % 3) * (bw + 10), y + Math.floor(i / 3) * 40, bw, 32, label, fn, { size: 12, danger: label === 'Delete' }));
@@ -348,6 +350,94 @@ export class Windows {
       return this.para(ctx, T, p, d.preview, y, { size: 12, color: T.textDim });
     }
     return this.para(ctx, T, p, d.preview, y + 22, { size: 12.5, color: T.text });
+  }
+
+  // ------------------------------------------------------------ Edit a presentation with your hands
+  v_slides(ctx, T, p) {
+    const ed = this.data.editor;
+    let y = 4;
+    if (!ed) return this.para(ctx, T, p, 'Opening the presentation…', y);
+    if (ed === 'none') return this.para(ctx, T, p, 'This presentation wasn’t made by BYTESTEIN, so I can’t edit it here. Ask me to make a new one and you can edit that.', y);
+    const R = () => this.refresh();
+    const edit = (label, current, apply) => this.h.promptText(`New ${label.toLowerCase()}`, current, (v) => { if (v) { apply(v); R(); } });
+    const iconBtn = (id, x, yy, name, fn, { disabled = false, danger = false } = {}) => {
+      const h = p.region(id, x, yy, 32, 32, disabled ? () => {} : () => { fn(); R(); });
+      ctx.beginPath(); ctx.arc(x + 16, yy + 16, 16, 0, Math.PI * 2);
+      ctx.fillStyle = h && !disabled ? T.hover : 'rgba(0,0,0,0)'; ctx.fill();
+      icon(ctx, name, x + 6, yy + 6, 20, disabled ? T.textFaint : danger ? '#ff6b6b' : T.text, 2);
+    };
+    // slide picker: ‹ Slide 2 of 7 › , undo, colours, saved state
+    iconBtn('sprev', 24, y, 'chevron-left', () => ed.go(-1), { disabled: ed.index === 0 });
+    text(ctx, `Slide ${ed.index + 1} of ${ed.count}`, 62, y + 15, { size: 15, weight: 600, color: T.text });
+    text(ctx, ed.layoutName(), 62, y + 30, { size: 11, color: T.textFaint });
+    iconBtn('snext', 166, y, 'chevron-right', () => ed.go(1), { disabled: ed.index >= ed.count - 1 });
+    pillButton(ctx, T, p, 'sundo', p.w - 238, y, 84, 32, 'Undo', () => { ed.undo(); R(); }, { size: 12 });
+    pillButton(ctx, T, p, 'stheme', p.w - 146, y, 122, 32, 'Colours: ' + (ed.spec.theme || 'midnight').replace(/^./, (c) => c.toUpperCase()), () => { ed.nextTheme(); R(); }, { size: 12 });
+    y += 42;
+    // the slide itself, small
+    const pw = 312, ph = 176, px = 24, L = THEME_LOOK[ed.spec.theme] || THEME_LOOK.midnight;
+    this.drawSlide(ctx, ed, px, y, pw, ph, L);
+    // slide buttons beside it
+    const bx = px + pw + 12, bw = p.w - 24 - bx, bh = 30, gap = (ph - bh * 5) / 4;
+    const sb = [
+      ['+ New slide', () => edit('slide title', '', (v) => ed.addSlide(v))],
+      ['Duplicate', () => { ed.duplicateSlide(); R(); }],
+      ['Move earlier', () => { ed.moveSlide(-1); R(); }],
+      ['Move later', () => { ed.moveSlide(1); R(); }],
+      ['Delete slide', () => { ed.deleteSlide(); R(); }],
+    ];
+    sb.forEach(([label, fn], i) => pillButton(ctx, T, p, 'sb' + i, bx, y + i * (bh + gap), bw, bh, label, fn, { size: 12, danger: label === 'Delete slide' }));
+    y += ph + 8;
+    text(ctx, ed.error ? 'Couldn’t save: ' + ed.error : ed.saved ? 'Saved to ' + ed.path.split('/').pop() : 'Saving…', px, y + 12, { size: 11, color: ed.error ? '#ff6b6b' : T.textFaint, maxWidth: p.w - 48 });
+    y += 22;
+    // everything on the slide: tap to change it by voice, arrows to reorder, bin to remove
+    const items = ed.items();
+    items.forEach((it, i) => {
+      const rh = 46, rw = p.w - 48 - (it.move ? 104 : it.remove ? 36 : 0);
+      const hov = p.region('si' + i, 24, y, rw, rh, () => edit(it.label, it.text, (v) => ed.change(() => it.set(v))));
+      roundRectPath(ctx, 24, y + 2, p.w - 48, rh - 4, 12); ctx.fillStyle = hov ? T.hover : 'rgba(127,127,127,0.08)'; ctx.fill();
+      text(ctx, it.label.toUpperCase(), 38, y + 17, { size: 9.5, weight: 600, spacing: 0.6, color: T.textFaint });
+      text(ctx, it.text || '(empty — tap to write)', 38, y + 35, { size: 13, color: it.text ? T.text : T.textFaint, maxWidth: rw - 30 });
+      let ix = p.w - 24 - 36;
+      if (it.remove) { iconBtn('sd' + i, ix, y + 7, 'trash-2', () => ed.change(() => { it.remove(); }), { danger: true }); ix -= 34; }
+      if (it.move) { iconBtn('sdn' + i, ix, y + 7, 'arrow-down', () => ed.change(() => it.move(1))); ix -= 34; iconBtn('sup' + i, ix, y + 7, 'arrow-up', () => ed.change(() => it.move(-1))); }
+      y += rh;
+    });
+    const list = ed.pointList();
+    if (list) { y += 6; pillButton(ctx, T, p, 'sadd', 24, y, 140, 32, '+ Add a point', () => edit('point', '', (v) => ed.change(() => { list.push(v); })), { size: 12.5 }); y += 40; }
+    return y + 6;
+  }
+
+  /** A small picture of a slide, in its colours. */
+  drawSlide(ctx, ed, x, y, w, h, L) {
+    const S = ed.spec, s = ed.slide, k = w / 13.33; // inches → pixels
+    ctx.save();
+    roundRectPath(ctx, x, y, w, h, 8); ctx.fillStyle = L.bg; ctx.fill(); ctx.clip();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,0.25)'; roundRectPath(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 8); ctx.stroke();
+    const t = (str, tx, ty, size, color, opts = {}) => text(ctx, String(str ?? ''), x + tx * k, y + ty * k, { size: Math.max(7.5, size * k / 72 * 1.45), color, maxWidth: (opts.w || 11.5) * k, weight: opts.bold ? 700 : 400, align: opts.align || 'left' });
+    if (!s) {
+      ctx.fillStyle = L.accent; ctx.fillRect(x, y, 0.35 * k, h);
+      t(S.title || 'Presentation', 0.9, 3.9, 44, L.title, { bold: true });
+      if (S.subtitle) t(S.subtitle, 0.9, 5.0, 22, L.muted);
+    } else {
+      const lay = s.layout || 'bullets';
+      if (lay === 'quote') t(`“${s.quote || ''}”`, 1.4, 3.6, 32, L.title, { w: 10.5 });
+      else if (lay === 'section' || lay === 'closing') { t(s.title, 0.9, 3.4, 40, L.title, { bold: true, align: lay === 'closing' ? 'left' : 'left' }); if (s.subtitle) t(s.subtitle, 0.9, 4.4, 20, L.muted); }
+      else {
+        ctx.fillStyle = L.accent; ctx.fillRect(x + 0.6 * k, y + 0.55 * k, 0.08 * k, 0.62 * k);
+        t(s.title, 0.85, 1.05, 30, L.title, { bold: true });
+        const bullets = (arr, bx, by, bw) => (arr || []).slice(0, 6).forEach((b, i) => t('—  ' + (typeof b === 'object' ? b.text : b), bx, by + i * 0.62, 18, L.text, { w: bw }));
+        if (lay === 'two_column') ['left', 'right'].forEach((c, j) => { const cx = 0.85 + j * 6.05; ctx.fillStyle = L.panel; ctx.fillRect(x + cx * k, y + 1.55 * k, 5.6 * k, 5.1 * k); t(s[c]?.heading, cx + 0.3, 2.3, 20, L.title, { bold: true, w: 5 }); bullets(s[c]?.bullets, cx + 0.3, 3.0, 5); });
+        else if (lay === 'chart' || lay === 'table') {
+          ctx.fillStyle = L.panel; ctx.fillRect(x + 0.85 * k, y + 1.55 * k, (s.bullets?.length ? 7.6 : 11.65) * k, 5.1 * k);
+          t(lay === 'chart' ? 'Chart' : 'Table', 0.85 + (s.bullets?.length ? 3.4 : 5.4), 4.2, 20, L.muted);
+          if (s.bullets?.length) bullets(s.bullets, 8.85, 2.2, 3.6);
+        } else if (lay === 'stats') (s.stats || []).slice(0, 4).forEach((st, i, a) => { const bw = 11.65 / a.length; t(st.value, 0.85 + i * bw + 0.2, 3.6, 44, L.accent, { bold: true, w: bw - 0.4 }); t(st.label, 0.85 + i * bw + 0.2, 4.4, 15, L.text, { w: bw - 0.4 }); });
+        else if (lay === 'timeline') (s.steps || []).slice(0, 6).forEach((st, i, a) => { const sw = 11.65 / a.length; t(st.label, 0.85 + i * sw + 0.1, 3.2, 16, L.title, { bold: true, w: sw - 0.2 }); ctx.fillStyle = L.accent; ctx.beginPath(); ctx.arc(x + (0.85 + i * sw + sw / 2) * k, y + 3.6 * k, 0.16 * k, 0, Math.PI * 2); ctx.fill(); });
+        else bullets(s.bullets, 0.85, 2.3, 11.5);
+      }
+    }
+    ctx.restore();
   }
 
   // ------------------------------------------------------------ Voice lock setup
