@@ -3,7 +3,8 @@ import { Panel, text, roundRectPath } from './glass.js';
 import { icon, messageBubble, batteryGlyph } from './icons.js';
 import { state, prefs } from './state.js';
 import { weatherIcon } from './today.js';
-import { wall, zone } from './time.js';
+import { wall, zone, offsetMin } from './time.js';
+import { skyNow, sunAltitude } from './globe.js';
 
 export const LAYOUT = {
   header: { x: 475, y: 14, w: 310, h: 58, r: 29 },
@@ -20,7 +21,7 @@ export const LAYOUT = {
   travel: { x: 370, y: 556, w: 520, h: 86, r: 43 }, // only while you're in a 360° place
   sphere: { cx: 630, cy: 320, r: 122 },
   headset: { cx: 968, cy: 538, w: 140 },
-  globe: { cx: 1115, cy: 370, r: 110 },
+  globe: { cx: 1118, cy: 322, r: 72 }, // with the sun and moon's circle (1.3 r) inside the panel
   window: { x: 360, y: 92, w: 540, h: 436, r: 28 },
 };
 
@@ -222,8 +223,31 @@ export function buildDashboard(actions) {
       else label = L.label || `${L.lat.toFixed(2)}°, ${L.lon.toFixed(2)}°`;
       text(ctx, label, 58, 91, { size: 16, weight: 500, color: T.text, maxWidth: 270 });
       if (L && !L.error && L.accuracy) text(ctx, `LIVE · ±${L.accuracy < 1000 ? Math.round(L.accuracy) + ' m' : (L.accuracy / 1000).toFixed(0) + ' km'}`, 58, 109, { size: 10.5, color: T.textFaint });
+      // morning, afternoon, evening or night where you are, with the next sunrise or sunset
+      if (L && !L.error) {
+        const now = new Date(), d = dayPart(L, now);
+        icon(ctx, d.night ? 'moon' : 'sun', 20, 132, 24, d.night ? T.text : '#f5b83d', 2);
+        text(ctx, d.label, 54, 151, { size: 15, weight: 600, color: T.text, maxWidth: 120 });
+        if (d.next) text(ctx, d.next, 54, 171, { size: 11.5, color: T.textDim, maxWidth: 120 });
+        text(ctx, skyNow(now).phase, 54, d.next ? 189 : 171, { size: 11.5, color: T.textFaint, maxWidth: 120 });
+      }
     },
   });
+
+/** "Morning" / "Afternoon" / "Evening" / "Night", from the sun where you are (and the forecast's sunrise and sunset). */
+function dayPart(L, now) {
+  const alt = sunAltitude(L.lat, L.lon, now);
+  const day0 = state.weather?.daily?.[0], day1 = state.weather?.daily?.[1];
+  const t = (s) => { if (!s) return null; const w = new Date(s + 'Z'); return new Date(w.getTime() - offsetMin(w) * 60000); }, fmt = (x) => x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() });
+  const rise = t(day0?.sunrise), set = t(day0?.sunset), rise1 = t(day1?.sunrise);
+  const sameDay = rise && wall(rise).toDateString() === wall(now).toDateString();
+  if (alt < -6) return { night: true, label: 'Night', next: sameDay && now < rise ? `Sunrise ${fmt(rise)}` : rise1 ? `Sunrise ${fmt(rise1)}` : '' };
+  const later = (x) => x && sameDay && now < x;
+  const noon = rise && set ? new Date((rise.getTime() + set.getTime()) / 2) : null;
+  if (alt < 0) return { night: !later(set) ? true : false, label: later(set) || (noon && now > noon) ? 'Evening' : 'Dawn', next: later(set) ? `Sunset ${fmt(set)}` : later(rise) ? `Sunrise ${fmt(rise)}` : '' };
+  const label = noon ? (now < noon ? 'Morning' : set && set - now < 75 * 60e3 ? 'Evening' : 'Afternoon') : 'Daytime';
+  return { night: false, label, next: later(set) ? `Sunset ${fmt(set)}` : '' };
+}
 
   // ---------------- F. today's to-do list (in place of messages) ----------------
   mk('messages', {

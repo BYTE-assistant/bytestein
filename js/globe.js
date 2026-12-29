@@ -1,5 +1,8 @@
 // Small rotating 3D globe inside the Location panel, clipped to the panel's rectangle like the reference.
+// Day and night on it are real: the lit side faces the sun, and the sun and moon sit where they really are.
 import * as THREE from 'three';
+
+const ORBIT = 1.3; // where the sun and moon circle, in globe radii
 
 async function landTexture(light) {
   const rings = await (await fetch('vendor/geo/land.json')).json();
@@ -32,6 +35,49 @@ async function landTexture(light) {
   return t;
 }
 
+// ------------------------------------------------------------ where the sun and moon are right now
+// Low-precision formulas (Astronomical Almanac): good to about a degree, plenty for a small globe.
+const RAD = Math.PI / 180, wrap = (d) => ((d % 360) + 540) % 360 - 180;
+function eqToSub(raDeg, decDeg, d) {
+  const gmst = 280.46061837 + 360.98564736629 * d; // Greenwich sidereal time, degrees
+  return { lat: decDeg, lon: wrap(raDeg - gmst) };
+}
+function eclToEq(lamDeg, betaDeg) {
+  const e = 23.439 * RAD, l = lamDeg * RAD, b = betaDeg * RAD;
+  const ra = Math.atan2(Math.sin(l) * Math.cos(e) - Math.tan(b) * Math.sin(e), Math.cos(l)) / RAD;
+  const dec = Math.asin(Math.sin(b) * Math.cos(e) + Math.cos(b) * Math.sin(e) * Math.sin(l)) / RAD;
+  return { ra, dec };
+}
+/** The points on Earth where the sun and the moon are straight overhead, and the moon's phase. */
+export function skyNow(date = new Date()) {
+  const d = date.getTime() / 864e5 + 2440587.5 - 2451545.0; // days since J2000
+  const g = (357.529 + 0.98560028 * d) * RAD;
+  const sunLam = 280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g);
+  const se = eclToEq(sunLam, 0);
+  const L = 218.316 + 13.176396 * d, M = (134.963 + 13.064993 * d) * RAD, F = (93.272 + 13.22935 * d) * RAD;
+  const moonLam = L + 6.289 * Math.sin(M), moonBeta = 5.128 * Math.sin(F);
+  const me = eclToEq(moonLam, moonBeta);
+  const elong = ((moonLam - sunLam) % 360 + 360) % 360; // 0 new, 180 full
+  const lit = (1 - Math.cos(elong * RAD)) / 2;
+  const phase = elong < 10 || elong > 350 ? 'New moon' : elong < 80 ? 'Waxing crescent' : elong < 100 ? 'First quarter' : elong < 170 ? 'Waxing gibbous'
+    : elong < 190 ? 'Full moon' : elong < 260 ? 'Waning gibbous' : elong < 280 ? 'Last quarter' : 'Waning crescent';
+  return { sun: eqToSub(se.ra, se.dec, d), moon: eqToSub(me.ra, me.dec, d), lit, phase };
+}
+/** The sun's height above the horizon at a place, in degrees (negative: below it). */
+export function sunAltitude(lat, lon, date = new Date()) {
+  const { sun } = skyNow(date);
+  const H = (lon - sun.lon) * RAD, f = lat * RAD, dl = sun.lat * RAD;
+  return Math.asin(Math.sin(f) * Math.sin(dl) + Math.cos(f) * Math.cos(dl) * Math.cos(H)) / RAD;
+}
+
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,240,190,1)'); gr.addColorStop(0.25, 'rgba(255,214,110,0.75)'); gr.addColorStop(0.6, 'rgba(255,170,60,0.18)'); gr.addColorStop(1, 'rgba(255,150,40,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
 export function latLonToVec(lat, lon, r = 1) {
   const phi = ((90 - lat) * Math.PI) / 180, theta = ((lon + 180) * Math.PI) / 180;
   return new THREE.Vector3(-r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
@@ -48,6 +94,17 @@ export class Globe {
     this.clipPlanes = [];
     this.material = new THREE.MeshStandardMaterial({ toneMapped: false, color: 0xffffff, roughness: 0.6, metalness: 0.05, transparent: true, opacity: 1,
       clippingPlanes: this.clipPlanes, emissive: 0x0a1626, emissiveIntensity: 0.35 });
+    // day and night: the side facing the real sun is lit, the other side dark (sun direction in Earth's own frame)
+    this.sunDir = { value: new THREE.Vector3(1, 0, 0) };
+    this.material.onBeforeCompile = (sh) => {
+      sh.uniforms.uSunDir = this.sunDir;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vEarthN;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEarthN = normal;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vEarthN;\nuniform vec3 uSunDir;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          float dayLight = smoothstep(-0.14, 0.14, dot(normalize(vEarthN), uSunDir));
+          diffuseColor.rgb *= mix(vec3(0.05, 0.07, 0.15), vec3(1.0), dayLight);`);
+    };
     this.sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), this.material);
     this.earth.add(this.sphere);
     // rim glow
@@ -65,10 +122,33 @@ export class Globe {
     }));
     this.group.add(this.rim);
     // orbit ring
-    const ringGeo = new THREE.TorusGeometry(1.45, 0.006, 6, 160);
+    const ringGeo = new THREE.TorusGeometry(ORBIT, 0.006, 6, 160);
     this.ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, clippingPlanes: this.clipPlanes }));
-    this.ring.rotation.set(Math.PI / 2.25, 0.15, -0.25);
-    this.group.add(this.ring);
+    this.ring.rotation.set(Math.PI / 2, 0, 0); // Earth's equator plane: the sun and moon circle along it
+    this.ring.material.opacity = 0.35;
+    this.earth.add(this.ring);
+    // the sun: a warm glowing ball where it really is
+    this.sun = new THREE.Group();
+    this.sun.add(new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffd25a, toneMapped: false, clippingPlanes: this.clipPlanes })));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, clippingPlanes: this.clipPlanes }));
+    glow.scale.setScalar(0.55);
+    this.sun.add(glow);
+    this.earth.add(this.sun);
+    // the moon: lit on the side facing the sun, so it shows its real phase
+    this.moon = new THREE.Mesh(new THREE.SphereGeometry(0.075, 24, 16), new THREE.ShaderMaterial({
+      uniforms: { uSunDir: this.sunDir }, clipping: true, clippingPlanes: this.clipPlanes,
+      vertexShader: `#include <clipping_planes_pars_vertex>
+        varying vec3 vN; void main(){ vN = normal; vec4 mvPosition = modelViewMatrix*vec4(position,1.);
+        #include <clipping_planes_vertex>
+        gl_Position = projectionMatrix*mvPosition; }`,
+      fragmentShader: `#include <clipping_planes_pars_fragment>
+        uniform vec3 uSunDir; varying vec3 vN; void main(){
+        #include <clipping_planes_fragment>
+        float l = smoothstep(-0.08, 0.12, dot(normalize(vN), uSunDir));
+        gl_FragColor = vec4(mix(vec3(0.16, 0.17, 0.2), vec3(0.93, 0.93, 0.9), l), 1.); }`,
+    }));
+    this.earth.add(this.moon);
+    this.skyAt = 0;
     // location marker
     this.marker = new THREE.Group();
     const pin = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, clippingPlanes: this.clipPlanes }));
@@ -84,7 +164,7 @@ export class Globe {
     this.marker.visible = false;
     this.earth.add(this.marker);
     this.lightTheme = null;
-    this.speed = (Math.PI * 2) / 80; // one revolution every 80 s
+    this.speed = (Math.PI * 2) / 80; // one revolution every 80 s: the sun and moon go round with it, so day and night stay true
   }
 
   async setTheme(name) {
@@ -132,7 +212,17 @@ export class Globe {
     });
   }
 
+  /** Put the sun and moon (and the lit half of the Earth) where they really are now. */
+  placeSky(now = new Date()) {
+    const sky = skyNow(now);
+    this.sunDir.value.copy(latLonToVec(sky.sun.lat, sky.sun.lon, 1)).normalize();
+    this.sun.position.copy(latLonToVec(sky.sun.lat, sky.sun.lon, ORBIT));
+    this.moon.position.copy(latLonToVec(sky.moon.lat, sky.moon.lon, ORBIT));
+    this.sky = sky;
+  }
+
   update(dt, time) {
+    if (time - this.skyAt > 20 || !this.sky) { this.skyAt = time; this.placeSky(); }
     this.earth.rotation.y += this.speed * dt;
     const s = 1 + ((time * 0.8) % 1) * 1.6;
     this.pulse.scale.setScalar(s);
