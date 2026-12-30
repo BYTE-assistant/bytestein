@@ -10,6 +10,7 @@ import { WeatherScene } from './weatherfx.js';
 import { MapView } from './mapview.js';
 import { SlideEditor, THEME_LOOK } from './slideedit.js';
 import * as timers from './timers.js';
+import * as projects from './projects.js';
 import { weatherIcon, conditionOf } from './today.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, saveKeys, geminiProblem } from './local.js';
@@ -28,7 +29,7 @@ const PLACES = [
 // App colours (the Apps grid)
 const APP_COLOURS = {
   'Good Morning': '#F5A623', Music: '#FA2D55', Weather: '#2F9BFF', Calendar: '#F0473C', Timers: '#FF8A00', Map: '#34C759', Places: '#0FB5AE',
-  Conversation: '#5E5CE6', Reminders: '#FF9F0A', Files: '#1E88E5', Browser: '#0A84FF', Memory: '#BF5AF2', 'Look Around': '#8E8E93',
+  Projects: '#22C3E6', Conversation: '#5E5CE6', Reminders: '#FF9F0A', Files: '#1E88E5', Browser: '#0A84FF', Memory: '#BF5AF2', 'Look Around': '#8E8E93',
   'Canva Designs': '#00C4CC', 'Sleep Mode': '#3A3A8C',
   YouTube: '#FF0033', 'YouTube Music': '#FF0033', Netflix: '#E50914', 'Prime Video': '#00A8E1', 'Disney+': '#113CCF', Spotify: '#1DB954',
   Twitch: '#9146FF', Discord: '#5865F2', WhatsApp: '#25D366', Telegram: '#2AABEE', Messenger: '#0084FF', Instagram: '#E1306C', TikTok: '#111111',
@@ -141,7 +142,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', timers: 'Timers', map: 'Map', places: 'Places in 360°', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', timers: 'Timers', projects: 'My projects', map: 'Map', places: 'Places in 360°', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -233,6 +234,7 @@ export class Windows {
       { title: 'Weather', icon: 'cloud-sun', run: () => this.open('weather', {}, { push: true }) },
       { title: 'Calendar', icon: 'calendar', run: () => this.open('calendar', {}, { push: true }) },
       { title: 'Timers', icon: 'timer', run: () => this.open('timers', {}, { push: true }) },
+      { title: 'Projects', icon: 'lightbulb', run: () => this.open('projects', {}, { push: true }) },
       { title: 'Map', icon: 'map-pin', run: () => this.h.showMap() },
       { title: 'Places', icon: 'globe', run: () => this.open('places', {}, { push: true }) },
       { title: 'Conversation', icon: 'messages-square', run: () => this.open('transcript', {}, { push: true }) },
@@ -386,6 +388,21 @@ export class Windows {
       return this.para(ctx, T, p, d.preview, y, { size: 12, color: T.textDim });
     }
     return this.para(ctx, T, p, d.preview, y + 22, { size: 12.5, color: T.text });
+  }
+
+  // ------------------------------------------------------------ Projects (holograms you made or saved)
+  v_projects(ctx, T, p) {
+    let y = 6;
+    const all = projects.list();
+    if (!all.length) return this.para(ctx, T, p, 'No projects yet. Say “I have an idea” and describe it, or “give me a holographic view of the Burj Khalifa”, then “save it”.', y + 8);
+    const when = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+    all.forEach((pr) => {
+      y = this.row(ctx, T, p, 'pj-' + pr.id, y, { iconName: pr.kind === 'idea' ? 'lightbulb' : 'box', title: pr.name, subtitle: `${pr.kind === 'idea' ? 'Idea' : 'Hologram'} · ${pr.parts.length} parts · ${when(pr.updated)}`, h: 50,
+        onClick: () => this.h.assistant.openProject(projects.get(pr.id)) });
+      const dh = p.region('pjd-' + pr.id, p.w - 58, y - 46, 32, 32, () => this.h.confirmLocal(`Delete the project “${pr.name}”?`, () => { projects.remove(pr.id); this.refresh(); }));
+      icon(ctx, 'trash-2', p.w - 52, y - 39, 20, dh ? T.bad : T.textFaint, 1.7);
+    });
+    return this.para(ctx, T, p, 'Tap one to bring it back as a hologram. By voice: “open my garden idea”, “show my projects”.', y + 6, { size: 11.5, color: T.textFaint });
   }
 
   // ------------------------------------------------------------ Timers

@@ -466,6 +466,43 @@ async function runTool(name, a, ctx) {
 const title = () => keys().title;
 const turnResult = (reply, ctx, sources = []) => ({ reply, actions: ctx.actions, cards: ctx.cards, pending: [], files: ctx.files, sources });
 
+// ------------------------------------------------------------ holograms
+let holoContext = () => '';
+/** main.js tells the AI what hologram is on display (and which part you picked), so “how tall is it?” just works. */
+export function setHoloContext(fn) { holoContext = () => { try { const t = fn(); return t ? '\n' + t : ''; } catch { return ''; } }; }
+
+const HOLO_RULES = `You design holograms for BYTESTEIN, a mixed-reality assistant. A hologram is a 3D model made of simple parts.
+Answer with JSON only: {"name": short title (2-4 words), "say": one or two spoken sentences to the user (address him as Mahdi Sir once, no lists), "parts": [...], "facts": [up to 4 short facts or design notes]}.
+Each part: {"id": short-kebab-id, "label": what it is (2-5 words), "info": one sentence about it, "shape": one of box | cylinder | hexprism | cone | pyramid | sphere | dome | torus | plane, "size": [width, height, depth] in metres, "pos": [x, y, z] centre in metres (y up, ground at y=0), "rot": [x, y, z] degrees (optional), "taper": top radius ratio for cylinders (optional), "color": one of cyan | blue | teal | green | gold | orange | red | pink | purple | white (optional)}.
+Use 8 to 45 parts. Real proportions in metres. Everything stands on or above the ground and touches where it should (no floating gaps unless it really floats).
+Group a design into recognisable pieces (e.g. a house: foundation, walls, roof, door, windows, garden). Colours: mostly cyan; use one or two other colours for important parts.`;
+
+/** Make a hologram from a description, or change the current one. Returns { name, say, parts, facts }. */
+export async function designHologram({ request, current = null, selected = null }) {
+  if (!ready()) throw new LocalError(409, `My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`);
+  const k = keys();
+  const user = current
+    ? `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, color }) => ({ id, label, info, shape, size, pos, rot, taper, color })), facts: current.facts })}\n` +
+      (selected ? `The user is pointing at / has selected the part "${selected.id}" (${selected.label}). "this", "it" or "that part" means this part.\n` : '') +
+      `Change it as asked and return the WHOLE updated hologram (keep ids of unchanged parts, keep the name unless asked). Request: ${request}`
+    : `Create a hologram of: ${request}`;
+  const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'low', max_tokens: 8192, response_format: { type: 'json_object' },
+    messages: [{ role: 'system', content: HOLO_RULES }, { role: 'user', content: user }] }, 40000);
+  if (!g.ok) throw new LocalError(g.status || 502, `I couldn't design that hologram just now (${geminiWhy(g.text)}).`);
+  const raw = g.json.choices?.[0]?.message?.content || '';
+  let spec;
+  try { spec = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw new LocalError(502, 'The design came back garbled. Please ask again.'); }
+  const num = (v, d) => (Number.isFinite(+v) ? +v : d);
+  spec.parts = (Array.isArray(spec.parts) ? spec.parts : []).slice(0, 80).map((p, i) => ({
+    id: String(p.id || 'part-' + i).slice(0, 40), label: String(p.label || p.id || 'Part').slice(0, 60), info: String(p.info || '').slice(0, 240),
+    shape: String(p.shape || 'box').toLowerCase(), size: [0, 1, 2].map((j) => Math.max(0.01, num(p.size?.[j], 1))), pos: [0, 1, 2].map((j) => num(p.pos?.[j], 0)),
+    rot: p.rot ? [0, 1, 2].map((j) => num(p.rot[j], 0)) : undefined, taper: p.taper != null ? num(p.taper, 1) : undefined, color: p.color }));
+  if (!spec.parts.length) throw new LocalError(502, 'The design came back empty. Please describe it again.');
+  spec.name = String(spec.name || current?.name || 'My idea').slice(0, 40);
+  spec.facts = (Array.isArray(spec.facts) ? spec.facts : []).slice(0, 6).map(String);
+  return spec;
+}
+
 async function chat({ text, device = {}, image }, extra = '') {
   const ctx = { device, actions: [], cards: [], files: [], userText: text, searched: false, webSources: [] };
   if (!ready()) return { ...turnResult(`My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`, ctx), error: 'no_api_key' };
@@ -476,7 +513,7 @@ async function chat({ text, device = {}, image }, extra = '') {
     c.messages = [{ role: 'user', content: 'Recap of our earlier conversation (for context only):\n' + recap }, { role: 'assistant', content: 'Understood.' }];
   }
   const base = c.messages.length;
-  c.messages.push({ role: 'user', content: contextBlock(device) + (extra ? '\n' + extra : '') + '\n\n' + text });
+  c.messages.push({ role: 'user', content: contextBlock(device) + holoContext() + (extra ? '\n' + extra : '') + '\n\n' + text });
   const tools = [WEB_TOOL, IMAGE_TOOL, TRAVEL_TOOL, ...TIMER_TOOLS, ...CAL_TOOLS, ...pickTools(text + ' ' + extra.slice(0, 200), !!device.voiceOnly)];
   const k = keys();
   let reply = '', tries = 0;
