@@ -24,6 +24,7 @@ import * as voiceLock from './voicelock.js';
 import * as todos from './todos.js';
 import * as music from './music.js';
 import * as calendar from './calendar.js';
+import * as calls from './calls.js';
 import { PhotoSphere, findViews } from './travel.js';
 
 const $ = (id) => document.getElementById(id);
@@ -274,6 +275,7 @@ function start() {
     openExternal,
     connect,
     confirmLocal,
+    setupCalls: () => setupCalls(),
     askKeys: () => (state.xr.active ? assistant.caption('To type your keys, exit mixed reality: press the Meta button, then open Settings → Keys on the page.') : askKeys().then(() => windows.refresh())),
   });
   dash.add(windows.panel.mesh);
@@ -358,6 +360,10 @@ function start() {
       console: consoleBar,
     },
   } });
+  calls.init(); // phone call reminders: keep GitHub up to date with your plans
+  { const pend = sessionStorage.getItem('bytestein.calls.pending'); // from a setup link
+    if (pend) { sessionStorage.removeItem('bytestein.calls.pending');
+      calls.setup(JSON.parse(pend)).then(() => assistant.caption('Phone call reminders are on. Say “test call” and I will ring you.')).catch((e) => assistant.caption('Phone calls: ' + e.message)); } }
 
   layout();
   applyTheme();
@@ -655,6 +661,30 @@ function promptText(title, initial, cb) {
   $('textPromptInput').focus();
   $('textPromptForm').onsubmit = (e) => { e.preventDefault(); $('textPrompt').hidden = true; cb($('textPromptInput').value.trim()); };
   $('textPromptCancel').onclick = () => { $('textPrompt').hidden = true; cb(null); };
+}
+
+/** Phone calls: asks for each detail in turn (typed: in the headset's immersive view there's no keyboard). */
+function setupCalls() {
+  if (state.xr.active) { assistant.caption('To type the phone call details, exit mixed reality: press the Meta button, then open Settings → Calls on the page.'); return; }
+  const old = calls.config() || {}, v = {};
+  const steps = [
+    ['to', 'Your phone number, with the country code (e.g. +961 70 123 456)', old.to || ''],
+    ['sid', 'Twilio Account SID (starts with AC)', ''],
+    ['token', 'Twilio Auth Token', ''],
+    ['from', 'Your Twilio phone number, with the country code', ''],
+    ['gh', 'GitHub token for this repository (Secrets and Actions: read and write)', ''],
+  ];
+  const next = (i) => {
+    if (i === steps.length) {
+      assistant.caption('Setting up phone calls…');
+      calls.setup(v).then(() => { assistant.caption('Phone call reminders are on. Say “test call” and I will ring you.'); windows.refresh(); })
+        .catch((e) => { assistant.caption('Phone calls: ' + e.message); windows.refresh(); });
+      return;
+    }
+    const [k, title, init] = steps[i];
+    promptText(title, init, (val) => { if (val == null) return; v[k] = val; next(i + 1); });
+  };
+  next(0);
 }
 
 function dictate(title, cb) {

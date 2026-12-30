@@ -56,6 +56,8 @@ export function takeSetupFromHash() {
     const pick = {};
     for (const f of ['gemini', 'fish', 'voice']) if (typeof k[f] === 'string') pick[f] = k[f].trim();
     saveKeys(pick);
+    // phone calls: { to, sid, token, from, gh } — set up once BYTESTEIN has started (see main.js)
+    if (k.calls && typeof k.calls === 'object') sessionStorage.setItem('bytestein.calls.pending', JSON.stringify(k.calls));
   } catch { /* bad link: ignore */ }
   history.replaceState(null, '', location.pathname + location.search); // wipe the keys from the address bar
   return true;

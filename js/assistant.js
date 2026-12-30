@@ -7,6 +7,7 @@ import * as todos from './todos.js';
 import * as music from './music.js';
 import * as calendar from './calendar.js';
 import * as timers from './timers.js';
+import * as calls from './calls.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, subjectSpecs, visibleFraction } from './local.js';
 import { lookup, factsFrom } from './media.js';
@@ -93,6 +94,7 @@ export class Assistant {
     if (await this.mediaCommand(command)) return; // "who is…", "show me pictures of…": pictures, and the answer
     if (await this.slidesCommand(command)) return; // editing a presentation: "next slide", "add a point …"
     if (await this.timerCommand(command)) return; // "set a timer for 10 minutes"
+    if (await this.callCommand(command)) return; // phone call reminders: "test call", "stop the phone calls"
     if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
     if (await this.musicCommand(command)) return; // instant: no AI round trip (except making a playlist)
     if (await this.todoCommand(command)) return; // instant: no AI round trip
@@ -498,6 +500,32 @@ export class Assistant {
     m = f.match(/height[^·]*?(\d{3})\s*cm/i); if (m) return parseInt(m[1], 10) / 100;
     m = f.match(/height[^·]*?(\d)\s*(?:ft|feet|')\s*(\d{1,2})?/i); if (m) return (parseInt(m[1], 10) * 12 + parseInt(m[2] || '0', 10)) * 0.0254;
     return 1.75;
+  }
+
+  /** Phone call reminders by voice. False if it isn't about them. */
+  async callCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').trim();
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    const about = /\b(?:phone ?calls?|call reminders?|calls? me|ring me|test call)\b/.test(c);
+    if (!about) return false;
+    if (/\btest\b|^(?:call|ring) me(?: now)?$/.test(c)) {
+      this.caption(command, 'user');
+      if (!calls.ready()) { this.ui.openWindow('settings', { tab: 'calls' }); await say(`Phone calls aren't set up yet, ${this.title}. Here's what I need.`); return true; }
+      try { await calls.testCall(); await say(`Calling you now, ${this.title}. Your phone should ring within a minute or two.`); }
+      catch (e) { await say(`I couldn't start the call, ${this.title}. ${e.message}`); }
+      return true;
+    }
+    if (/\b(?:stop|turn off|disable|cancel|no more|don'?t)\b/.test(c)) {
+      this.caption(command, 'user'); await calls.turnOff(); await say(`Very well, ${this.title}. No more phone calls.`); return true;
+    }
+    if (/\b(?:set ?up|turn on|enable|start|call me (?:an hour |one hour )?before|remind me by phone|phone me)\b/.test(c)) {
+      this.caption(command, 'user');
+      if (calls.ready()) { const n = calls.upcoming().length; await say(`They're already on, ${this.title}: I'll ring ${calls.config().to} an hour before each plan. ${n ? `${n} call${n > 1 ? 's' : ''} to come.` : 'Nothing in your calendar yet.'}`); return true; }
+      this.ui.openWindow('settings', { tab: 'calls' });
+      await say(`Here's what I need to ring you, ${this.title}. Type the details in the normal browser view.`);
+      return true;
+    }
+    return false;
   }
 
   /** Swiping the console (or "next design"): your saved designs, one after another. */
