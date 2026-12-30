@@ -52,7 +52,7 @@ export class HoloStage {
     const D = this.dist();
     const place = this.xr ? placementXR : placement;
     this.items.forEach((h, i) => {
-      if (h.moved) return; // you put it somewhere yourself
+      if (h.moved || h.lifeSize) return; // you put it somewhere yourself, or it stands on the floor at life size
       const n = this.items.length, f = n === 1 ? 1 : n === 2 ? 0.66 : 0.52; // smaller when sharing the space
       const cx = n === 1 ? 630 : n === 2 ? [450, 810][i] : [360, 630, 900][i];
       const { position } = place(cx, n === 1 ? 470 : 450, D, this.s || 1);
@@ -142,7 +142,37 @@ export class HoloStage {
   }
   grabbing() { return this.grabs.size > 0; }
 
-  update(dt, time, pixel) { for (const h of this.items) h.update(dt, time, pixel); }
+  /**
+   * Life size: the hologram stands on the floor in front of you, at its real height (metres), upright whichever way you look.
+   * 0 puts it back on its projector.
+   */
+  setLifeSize(h, metres) {
+    // only part of them in the picture (head to waist): show that part at its real size, at the height it really is
+    const whole = h.whole || 1;
+    h.lifeSize = metres ? metres * whole : 0; h.lifeLift = metres ? metres * (1 - whole) : 0; h.moved = false; h.size = 1;
+    if (!metres) { this.place(); return; }
+    this.parent.updateMatrixWorld(true);
+    // 1.6 m in front of you, level, on the floor (in the headset the floor is at 0; on a screen, 1.6 m below your eyes)
+    const head = new THREE.Vector3(), fwd = new THREE.Vector3();
+    this.parent.getWorldPosition(head);
+    fwd.set(0, 0, -1).applyQuaternion(this.parent.getWorldQuaternion(new THREE.Quaternion())); fwd.y = 0;
+    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1); fwd.normalize();
+    h.lifeAt = head.clone().addScaledVector(fwd, 1.6 + metres * 0.15); h.lifeAt.y = this.xr ? 0 : head.y - 1.6;
+    h.lifeYaw = Math.atan2(-fwd.x, -fwd.z);
+  }
+
+  update(dt, time, pixel) {
+    for (const h of this.items) {
+      if (h.lifeSize && h.lifeAt) { // keep it standing where it was put, even as the console follows your head
+        this.parent.updateMatrixWorld(true);
+        h.root.position.copy(this.parent.worldToLocal(h.lifeAt.clone().setY(h.lifeAt.y + (h.lifeLift || 0))));
+        const pq = this.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+        h.root.quaternion.copy(pq.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), h.lifeYaw)));
+        h.height += (h.lifeSize - h.height) * Math.min(1, dt * 3);
+      }
+      h.update(dt, time, pixel);
+    }
+  }
 
   // ----- projects
   save(h = this.active) {

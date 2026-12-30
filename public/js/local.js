@@ -506,6 +506,17 @@ export async function designHologram({ request, current = null, selected = null 
 }
 
 /** Spec lines for a person or thing on show as a hologram (from its Wikipedia summary): "Born: …", "Height: …". */
+/** How much of a person's height a picture shows (0.2–1): 1 = head to toe, about 0.55 = head to the knees. Null if unsure. */
+export async function visibleFraction(dataUrl) {
+  if (!ready()) return null;
+  const k = keys();
+  const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'none', max_tokens: 100, response_format: { type: 'json_object' },
+    messages: [{ role: 'system', content: 'Look at the person in the picture. Answer with JSON only: {"visible": the fraction of their full standing height that is in the picture, from the top of their head down to where the picture cuts them off, between 0.2 and 1 (head to toe = 1, head to mid-thigh ≈ 0.62, head to waist ≈ 0.45, head and shoulders ≈ 0.25)}.' },
+      { role: 'user', content: [{ type: 'text', text: 'How much of this person is in the picture?' }, { type: 'image_url', image_url: { url: dataUrl } }] }] }, 15000);
+  if (!g.ok) return null;
+  try { const v = Number(JSON.parse((g.json.choices?.[0]?.message?.content || '').replace(/^```(?:json)?\s*|\s*```$/g, '')).visible); return v >= 0.15 && v <= 1 ? v : null; } catch { return null; }
+}
+
 export async function subjectSpecs(name, summary) {
   if (!ready()) return null;
   const k = keys();

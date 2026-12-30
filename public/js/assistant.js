@@ -8,7 +8,7 @@ import * as music from './music.js';
 import * as calendar from './calendar.js';
 import * as timers from './timers.js';
 import * as lock from './voicelock.js';
-import { keys as localKeys, subjectSpecs } from './local.js';
+import { keys as localKeys, subjectSpecs, visibleFraction } from './local.js';
 import { lookup, factsFrom } from './media.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
@@ -267,6 +267,28 @@ export class Assistant {
     }
     if (/\b(?:no|turn off|remove|without|stop|hide)\b.*\b(?:true|real|natural|actual) colou?rs?\b|\b(?:hologram|holographic|orange|warm) colou?rs?\b|back to (?:orange|the hologram|holographic)/.test(c)) { h.trueColor = 0; await say('Back to hologram colours.'); return true; }
     if (/\b(?:true|real|natural|actual|original|real-life) colou?rs?\b|in colou?r$|what colou?r is it really/.test(c)) { this.caption(command, 'user'); if (h.kind === 'globe') { await say(`The Earth is already in its true colours, ${this.title}.`); return true; } h.trueColor = 1; await say(`Here it is in its true colours, ${this.title}.`); return true; }
+    // a person: life size, standing in front of you; turn them around
+    if (/\b(?:life[- ]?size(?:d)?|real (?:life )?size|full size|actual size|true size|bring (?:him|her|them|it) to life|in real life)\b/.test(c) && !/\b(?:normal|small|back)\b/.test(c)) {
+      this.caption(command, 'user');
+      if (h.kind !== 'photo') { await say(`Life size works for people, ${this.title}; that one would be far too big for the room.`); return true; }
+      const m = this.realHeight(h);
+      if (h.snapshot && !h.wholeChecked) { // the picture stops before their feet: how much of them is in it?
+        h.wholeChecked = true; this.status('MEASURING');
+        const v = await Promise.race([visibleFraction(h.snapshot).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 6000))]);
+        this.status('');
+        if (v) h.whole = v;
+      }
+      H.setLifeSize(h, m); h.specsOn = false;
+      const pr = h.body ? this.pronoun(this.subject) : 'it', sub = { him: 'he is', her: 'she is', them: 'they are', it: 'it is' }[pr];
+      await say(`Here ${sub}, at life size: ${m.toFixed(2)} metres. Walk around ${pr}, or say “normal size” to put ${pr} back.`);
+      return true;
+    }
+    if (h.lifeSize && /\b(?:normal|small(?:er)?|back to (?:the )?(?:normal|hologram|projector|small)|put (?:him|her|them|it) back|shrink)\b/.test(c)) { H.setLifeSize(h, 0); this.caption('Back on the projector.'); return true; }
+    if (/\bturn (?:him|her|them|it) (?:a)?round\b|\bshow me (?:his|her|their|its) back\b|\bfrom (?:the )?(?:back|behind)\b|\bturn (?:him|her|them|it) to face me\b|\bface me\b/.test(c)) {
+      h.autoSpin = false; h.setYaw?.(/face me/.test(c) ? 0 : (h.yaw || 0) + Math.PI) ?? (h.yaw = (h.yaw || 0) + Math.PI);
+      if (h.body && /back|behind|around|round/.test(c) && !/face me/.test(c)) this.caption('The back is worked out from the front picture.');
+      return true;
+    }
     if (/\bwire ?frames?\b/.test(c)) { h.wire = /\b(?:off|hide|no|stop|remove)\b/.test(c) ? 0 : 1; return true; }
     if (/^(?:back to |show (?:it )?(?:as |in )?)?(?:the )?(?:dots|dotted|points|particles)(?: view| mode)?$/.test(c)) { h.wire = 0; return true; }
     if (/\b(?:hide|close|remove|no) (?:the )?specs?\b/.test(c)) { h.specsOn = false; return true; }
@@ -454,12 +476,28 @@ export class Assistant {
     const say = async (m) => { this.caption(m); await this.voice.speak(m); };
     if (!info?.images?.length) return say(`I need a picture first, ${this.title}. Ask me who someone is, or to show you pictures of something.`);
     const H = this.ui.holo, img = info.images[pick] || info.images[0];
-    const spec = { name: info.title, kind: 'photo', image: img.url, source: info.url, parts: [{ id: 'figure', label: info.title, info: info.description || '' }], facts: factsFrom(info) };
+    const spec = { name: info.title, alt: pick ? [] : info.images.slice(1).map((i) => i.url), kind: 'photo', person: !!info.person || /\bcharacter\b/i.test(info.description || ''), image: img.url, source: info.url, parts: [{ id: 'figure', label: info.title, info: info.description || '' }], facts: factsFrom(info) };
     this.ui.closeWindow();
     const h = H.show(spec); h.specsOn = true;
     subjectSpecs(info.title, info.extract).then((sp) => { if (sp?.length && h.spec === spec) spec.facts = sp; }).catch(() => {});
     set({ assistant: 'listening' }); this.status('');
-    await say(`Here is ${info.title}, ${this.title}, with the specs beside it. Ask me anything.`);
+    await say(info.person ? `Here is ${info.title}, ${this.title}. Turn ${this.pronoun(info)} with your hands, or say “life size” to have ${this.pronoun(info)} stand in front of you.` : `Here is ${info.title}, ${this.title}, with the specs beside it. Ask me anything.`);
+  }
+
+  /** him / her / them, from the Wikipedia summary. */
+  pronoun(info) {
+    const t = ` ${info?.extract || ''} `.toLowerCase();
+    const he = (t.match(/ (he|his|him) /g) || []).length, she = (t.match(/ (she|her|hers) /g) || []).length;
+    return he > she ? 'him' : she > he ? 'her' : 'them';
+  }
+
+  /** How tall someone is, from their specs ("Height: 1.70 m", "170 cm", "5 ft 7 in"); 1.75 m if no one says. */
+  realHeight(h) {
+    const f = (h.spec.facts || []).join(' · ');
+    let m = f.match(/height[^·]*?(\d(?:[.,]\d+)?)\s*m\b/i); if (m) return parseFloat(m[1].replace(',', '.'));
+    m = f.match(/height[^·]*?(\d{3})\s*cm/i); if (m) return parseInt(m[1], 10) / 100;
+    m = f.match(/height[^·]*?(\d)\s*(?:ft|feet|')\s*(\d{1,2})?/i); if (m) return (parseInt(m[1], 10) * 12 + parseInt(m[2] || '0', 10)) * 0.0254;
+    return 1.75;
   }
 
   /** Swiping the console (or "next design"): your saved designs, one after another. */

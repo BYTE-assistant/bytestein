@@ -5,6 +5,7 @@
 // (a person, an animal, anything in a picture). "True colour" shows every part in its real colour instead of orange.
 // The console under it (console.js) and your hands (holostage.js) control it.
 import * as THREE from 'three';
+import { cutPerson } from './cutout.js';
 import { roundRectPath, text } from './glass.js';
 import { landTexture, latLonToVec } from './globe.js';
 
@@ -205,7 +206,7 @@ export class Hologram {
     this.spec = spec;
     this.build = (this.build || 0) + 1;
     for (const g of this.parts || []) g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== HIT_MAT) { o.material.map?.dispose(); o.material.dispose(); } });
-    this.model.clear(); this.parts = []; this.hits = []; this.globe = null;
+    this.model.clear(); this.parts = []; this.hits = []; this.globe = null; this.body = false; this.whole = 1; this.snapshot = null;
     this.tilt.rotation.set(0, 0, 0); this.tilt.position.set(0, 0, 0); this.tiltT = 0;
     this.shared.uPhoto.value = spec.kind === 'photo' ? 1 : 0;
     if (spec.kind === 'globe') this.buildGlobe(spec);
@@ -331,6 +332,18 @@ export class Hologram {
   async buildPhoto(spec, build) {
     const img = await new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => no(new Error('picture')); i.src = spec.image; }).catch(() => null);
     if (!img || build !== this.build) return;
+    if (spec.person !== false) { // a person: only their body, cut out, made round so you can walk around them
+      let cut = await cutPerson(img).catch((e) => { console.warn('cut-out', e); return null; });
+      // cut off at the knees? try the other pictures for one that shows them from head to toe
+      for (const url of (cut?.cutOff ? spec.alt || [] : []).slice(0, 3)) {
+        const im2 = await new Promise((ok) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = url; });
+        const c2 = im2 && await cutPerson(im2).catch(() => null);
+        if (build !== this.build) return;
+        if (c2 && !c2.cutOff) { cut = c2; spec.image = url; break; }
+      }
+      if (build !== this.build) return;
+      if (cut) return this.buildBody(spec, cut);
+    }
     const W = 170, H = Math.max(40, Math.min(240, Math.round(W * img.naturalHeight / img.naturalWidth)));
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, W, H);
@@ -368,6 +381,67 @@ export class Hologram {
     this.autoSpin = false; this.yaw = 0; // a picture faces you
   }
 
+  /** A person from a picture, as a body of dots: the front from the picture, the back guessed from it (same outline, rounded). */
+  buildBody(spec, { canvas, mask, W, box, whole = 1 }) {
+    this.whole = whole; // how much of them is in the picture (1 = head to toe); a guess, until Gemini has looked
+    if (whole < 1) { try { const c = document.createElement('canvas'), k = Math.min(1, 384 / Math.max(canvas.width, canvas.height)); c.width = canvas.width * k; c.height = canvas.height * k; c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height); this.snapshot = c.toDataURL('image/jpeg', 0.8); } catch { this.snapshot = null; } }
+    const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
+    const bw = box.x1 - box.x0 + 1, bh = box.y1 - box.y0 + 1;
+    // a grid over the person, about 9000 cells inside them
+    let area = 0; for (let i = 0; i < mask.length; i++) area += mask[i];
+    const step = Math.max(1, Math.sqrt(area / 9000));
+    const gw = Math.ceil(bw / step), gh = Math.ceil(bh / step);
+    const inside = new Uint8Array(gw * gh), dist = new Float32Array(gw * gh);
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      const x = Math.min(box.x1, Math.floor(box.x0 + (gx + 0.5) * step)), y = Math.min(box.y1, Math.floor(box.y0 + (gy + 0.5) * step));
+      inside[gy * gw + gx] = mask[y * W + x];
+    }
+    // keep the body, drop loose bits (a ball, a hand of someone else): only pieces at least a sixth the size of the biggest
+    { const lab = new Int32Array(gw * gh), sizes = [0], stack = [];
+      for (let i = 0; i < inside.length; i++) if (inside[i] && !lab[i]) {
+        const id = sizes.length; let n = 0; stack.push(i); lab[i] = id;
+        while (stack.length) { const j = stack.pop(); n++; const x = j % gw, y = (j / gw) | 0;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= gw || Y >= gh) continue; const k = Y * gw + X; if (inside[k] && !lab[k]) { lab[k] = id; stack.push(k); } } }
+        sizes.push(n);
+      }
+      const big = Math.max(...sizes);
+      for (let i = 0; i < inside.length; i++) if (inside[i] && sizes[lab[i]] < big / 6) inside[i] = 0; }
+    // how far each cell is from the outline (two-pass chamfer): thick in the chest, thin in the arms
+    const BIG = 1e6;
+    for (let i = 0; i < inside.length; i++) dist[i] = inside[i] ? BIG : 0;
+    const at = (x, y) => (x < 0 || y < 0 || x >= gw || y >= gh ? 0 : dist[y * gw + x]);
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const i = y * gw + x; if (dist[i]) dist[i] = Math.min(dist[i], at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + 1.414, at(x + 1, y - 1) + 1.414); }
+    for (let y = gh - 1; y >= 0; y--) for (let x = gw - 1; x >= 0; x--) { const i = y * gw + x; if (dist[i]) dist[i] = Math.min(dist[i], at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + 1.414, at(x - 1, y + 1) + 1.414); }
+    let dmax = 1; for (let i = 0; i < dist.length; i++) if (dist[i] > dmax) dmax = dist[i];
+    const pos = [], col = [], cx = gw / 2, depth = Math.min(0.2, 0.085 / Math.max(0.4, whole)); // half the chest's depth (a whole body 1 tall: 0.085)
+    // the back: the picture's colours blurred, so it has the clothes' colours but no face
+    const bc = document.createElement('canvas'); bc.width = Math.max(4, Math.round(canvas.width / 14)); bc.height = Math.max(4, Math.round(canvas.height / 14));
+    const bx = bc.getContext('2d', { willReadFrequently: true }); bx.filter = 'blur(1px)'; bx.drawImage(canvas, 0, 0, bc.width, bc.height); const bd = bx.getImageData(0, 0, bc.width, bc.height).data;
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      const i = gy * gw + gx; if (!inside[i]) continue;
+      const px = Math.min(box.x1, Math.floor(box.x0 + (gx + 0.5) * step)), py = Math.min(box.y1, Math.floor(box.y0 + (gy + 0.5) * step));
+      const o = (py * W + px) * 4, r = d[o] / 255, g = d[o + 1] / 255, b = d[o + 2] / 255;
+      const t = depth * Math.pow(dist[i] / dmax, 0.4), edge = dist[i] < 1.6;
+      const q = (Math.min(bc.height - 1, Math.floor(py / 14)) * bc.width + Math.min(bc.width - 1, Math.floor(px / 14))) * 4, R = bd[q] / 255, G = bd[q + 1] / 255, Bb = bd[q + 2] / 255;
+      const X = () => (gx + Math.random() - cx) / gh, Y = () => 1 - (gy + Math.random()) / gh;
+      pos.push(X(), Y(), t); col.push(r, g, b); // front, from the picture
+      pos.push(X(), Y(), t * (0.9 + Math.random() * 0.1)); col.push(r, g, b);
+      pos.push(X(), Y(), -t); col.push(R * 0.75, G * 0.75, Bb * 0.75); // back: guessed from the front, plainer and a little darker
+      if (edge || Math.random() < 0.15) { const z = (Math.random() * 2 - 1) * Math.max(t, depth * 0.35); pos.push(X(), Y(), z); col.push(r * 0.85, g * 0.85, b * 0.85); } // the sides
+    }
+    const part = spec.parts?.[0] || { id: 'figure', label: spec.name };
+    const grp = new THREE.Group();
+    const { pts, u } = this.partMaterials(part, new THREE.Color(1, 1, 1));
+    const points = new THREE.Points(pointGeometry(new Float32Array(pos), new Float32Array(col)), pts); points.frustumCulled = false;
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(gw / gh, 1, depth * 2), HIT_MAT); hit.position.set(0, 0.5, 0); hit.userData.part = part;
+    grp.add(points, hit); this.hits.push(hit);
+    grp.userData = { part, home: new THREE.Vector3(), out: new THREE.Vector3(), u };
+    this.model.add(grp); this.parts.push(grp);
+    this.normalise();
+    this.shared.uReveal.value = 0;
+    this.body = true; this.autoSpin = false; this.yaw = 0; // facing you; turn them with your hands or "turn him around"
+  }
+
   buildProjector() {
     const g = new THREE.Group();
     const ringMat = new THREE.MeshBasicMaterial({ color: WARM, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -380,7 +454,7 @@ export class Hologram {
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'uniform vec3 uColor; uniform float uTime; varying vec2 vUv; void main(){ float a = pow(1.0 - vUv.y, 2.5) * 0.07 * (0.8 + 0.2 * sin(vUv.x * 60.0 + uTime * 2.0)); gl_FragColor = vec4(uColor, a); }',
     }));
-    cone.position.y = 0.52; g.add(cone);
+    cone.position.y = 0.52; g.add(cone); this.cone = cone;
     const n = 160, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.36; pos.set([Math.cos(a) * r, Math.random(), Math.sin(a) * r], i * 3); }
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -475,7 +549,7 @@ export class Hologram {
     S.uDots.value += (1 - 0.88 * this.wire - S.uDots.value) * ease(6);
     S.uLines.value += (0.3 + 0.7 * this.wire - S.uLines.value) * ease(6);
     S.uBright.value += (this.bright - S.uBright.value) * ease(8);
-    S.uDot.value = 0.0042 * this.dot;
+    S.uDot.value = 0.0042 * this.dot * Math.max(1, (this.height * this.sizeShown) / 0.43); // bigger holograms (life size) get bigger dots, so they stay solid
     if (this.autoSpin) this.yaw = (this.yaw + dt * 0.25) % (Math.PI * 2);
     let d = this.yaw - this.yawShown; d = Math.atan2(Math.sin(d), Math.cos(d));
     this.yawShown += d * ease(6);
@@ -484,7 +558,10 @@ export class Hologram {
     this.tilt.rotation.x += (this.tiltT - this.tilt.rotation.x) * ease(4);
     this.sizeShown += (this.size - this.sizeShown) * ease(6);
     this.turn.scale.setScalar(this.height * this.sizeShown);
-    this.projector.scale.set(this.height * Math.max(0.6, this.sizeShown) * 0.9, this.height, this.height * Math.max(0.6, this.sizeShown) * 0.9);
+    if (this.lifeSize) { const w = Math.min(this.height, 0.9) * 0.9; this.projector.scale.set(w, w, w); } // standing on the floor: just the rings at their feet
+    else this.projector.scale.set(this.height * Math.max(0.6, this.sizeShown) * 0.9, this.height, this.height * Math.max(0.6, this.sizeShown) * 0.9);
+    this.cone.visible = this.motes.visible = !this.lifeSize;
+    this.projector.position.y = this.lifeSize ? -(this.lifeLift || 0) : 0; // the rings stay on the floor
     this.rings.forEach((r, i) => { r.material.opacity = (this.active ? [0.95, 0.6, 0.4] : [0.45, 0.25, 0.15])[i]; });
     this.explodeV += (this.explodeT - this.explodeV) * ease(5);
     for (const g of this.parts) if (!g.userData.dragging) g.position.copy(g.userData.home).addScaledVector(g.userData.out, this.explodeV);
