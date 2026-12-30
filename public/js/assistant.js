@@ -10,7 +10,7 @@ import * as timers from './timers.js';
 import * as calls from './calls.js';
 import * as lock from './voicelock.js';
 import { keys as localKeys, subjectSpecs, visibleFraction } from './local.js';
-import { lookup, factsFrom } from './media.js';
+import { lookup, factsFrom, imageData } from './media.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
 const W = '(?:(?:byte|bite|bight|bye|by|buy)[\\s-]*(?:stein|steen|stine|styne|stain|dine|tine|dein)|bytestein|bitestein|bytesdine|byte|bite|bight|bytes)';
@@ -203,6 +203,12 @@ export class Assistant {
   /** "Spawn the panels", "show my dashboard" / "hide the panels", "only the sphere". They never come out by themselves. */
   async panelsCommand(command) {
     const c = command.toLowerCase().replace(/[.!?,]/g, '').trim();
+    // "go back to the main screen": nothing in front of you but the sphere
+    if (/^(?:(?:go |take me |bring me |get me )?(?:back )?(?:to )?(?:the |my )?(?:main|home|start)(?: screen| page| view| menu)?|home|go home|main screen|back to (?:the )?(?:main|home|start)(?: screen)?|close (?:it all|everything|all)|clear (?:it all|everything)|just (?:the|you|the sphere)|only (?:the )?sphere|sphere only|clear (?:my |the )?(?:view|screen))$/.test(c)) {
+      this.caption(command, 'user'); this.goHome();
+      const m = `Of course, ${this.title}.`; this.caption(m); await this.voice.speak(m); this.caption('');
+      return true;
+    }
     const what = '(?:the |my |all (?:the |my )?)?(?:panels?|dashboard|interface|widgets?|everything|screens?|hud|windows|console|controls?|control (?:bar|panel|console)|bar|toolbar|menu)';
     const out = new RegExp(`^(?:please )?(?:spawn|show(?: me)?|bring (?:up|out|back)|open|deploy|summon|give me|put up|turn on|activate)\\s+${what}(?: again| back| out| up)?(?: please)?$`).test(c) || /^(?:spawn|summon) (?:them|it)$/.test(c);
     const back = new RegExp(`^(?:please )?(?:hide|close|clear|remove|put away|retract|collapse|dismiss|turn off|minimi[sz]e)\\s+${what}(?: please)?$`).test(c) || /^(?:clear (?:my |the )?view|just (?:the|you|the sphere)|only (?:the )?sphere|sphere only)$/.test(c);
@@ -212,6 +218,16 @@ export class Assistant {
     const m = out ? (changed ? `Right away, ${this.title}.` : `They're already up, ${this.title}.`) : (changed ? `Done, ${this.title}.` : `They're already put away, ${this.title}.`);
     this.caption(m); await this.voice.speak(m);
     return true;
+  }
+
+  /** The main screen: holograms, console, windows, pictures, 360° views and the map all put away; only the sphere stays. */
+  goHome() {
+    this.idea && (clearTimeout(this.idea.timer), this.idea = null);
+    this.ui.holo?.closeAll?.();
+    this.ui.spawnPanels(false);
+    this.ui.closeWindow?.();
+    if (state.travel) this.ui.travel('home');
+    this.status('');
   }
 
   // ------------------------------------------------------------ holograms
@@ -355,7 +371,15 @@ export class Assistant {
       // a person (or a character): made from a real picture, as dots
       const info = await Promise.race([lookup(what).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 4000))]);
       if (info?.person && info.images.length) { this.subject = { ...info, query: what }; this.subjectPick = 0; await this.photoHologram(this.subject, 0); return; }
-      const s2 = await H.design({ request: `${what} (a real thing or place: get its shape and proportions right)` });
+      // the real thing: its photo and what Wikipedia says about it, so the model is built to the dot, not guessed
+      this.status('STUDYING THE REAL ONE');
+      const photo = info?.images?.find((i) => i.main) || info?.images?.[0];
+      const image = photo ? await Promise.race([imageData(photo.url), new Promise((ok) => setTimeout(() => ok(null), 5000))]) : null;
+      if (info?.images?.length) this.ui.openWindow('gallery', { title: info.title, images: info.images, text: info.description ? info.description[0].toUpperCase() + info.description.slice(1) + '.' : '' });
+      this.status('BUILDING THE HOLOGRAM');
+      const s2 = await H.design({ request: `${info?.title || what} (a real thing or place: reproduce the real one exactly, with its real proportions)`,
+        reference: info ? { image, text: [info.title, info.description, info.extract].filter(Boolean).join('. ') } : null });
+      this.ui.closeWindow?.();
       s2.kind = 'landmark';
       H.show(s2, { keep: this.keepNext });
       await say(s2.say || `Here is ${s2.name}, ${this.title}.`);
@@ -450,10 +474,12 @@ export class Assistant {
   /** "Who is…", "tell me about…", "show me pictures of…": pictures in a window, and the answer out loud. */
   async mediaCommand(command) {
     const c = command.toLowerCase().replace(/[?!.]+$/, '').trim();
-    const m = c.match(/^(?:(?:can you )?(?:who (?:is|was|are|were)|who's|tell me (?:about|who)|explain (?:who )?|show me (?:some |a )?(?:pictures?|photos?|images?) of|(?:pictures?|photos?|images?) of|what does (.+?) look like))\s+(.+?)(?:\s+(?:is|was|looks like))?$/);
+    const m = c.replace(/^(?:can you|could you|would you|please|hey|ok|okay)\s+/, '').match(/^(?:(?:who (?:is|was|are|were)|who's|tell me (?:more )?(?:about|who)|explain(?: to me)?(?: who| what)?|describe|talk (?:to me )?about|what do you know about|give me (?:info|information|details) (?:about|on)|what (?:is|was|are|were) the history of|show me (?:some |a )?(?:pictures?|photos?|images?) of|(?:pictures?|photos?|images?) of|what does (.+?) look like|what is|what's|what are))\s+(.+?)(?:\s+(?:is|was|looks like))?$/);
     if (!m) return false;
     const subject = (m[2] || m[1] || '').replace(/^(?:the|a|an)\s+/, '').trim();
-    if (!subject || /^(?:my|it|this|that|you|yourself|me|today|the weather|weather|the news|news)\b/.test(subject)) return false;
+    if (!subject || /^(?:my|it|this|that|you|yourself|me|today|tomorrow|the weather|weather|the news|news|the time|time|the date|a |an |how |why |the difference|your|in front|on my|happening|going on|up|new)\b/.test(subject) || subject.split(' ').length > 7) return false;
+    // "what is…" only for names of things (not "what is 5 times 3", "what is the plan")
+    if (/^(?:what is|what's|what are)\b/.test(c) && (/\d/.test(subject) || /^(?:the )?(?:plan|time|date|weather|score|answer|best|difference|meaning)\b/.test(subject))) return false;
     const picturesOnly = /(?:pictures?|photos?|images?) of|look like/.test(c);
     this.caption(command, 'user');
     const shown = lookup(subject).then((info) => {

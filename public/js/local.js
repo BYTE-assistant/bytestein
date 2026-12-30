@@ -369,6 +369,26 @@ const CONTROLS = ['theme_dark', 'theme_light', 'theme_auto', 'sleep_mode', 'wake
     parameters: { type: 'object', properties: { action: { type: 'string', enum: CONTROLS }, url: { type: 'string', description: 'for open_browser' }, playlist: { type: 'string', description: 'for play_music: playlist name, empty for the newest' } }, required: ['action'] } };
 }
 
+{
+  // presentations: photos, cards and big moments, written like a person would present them
+  const pr = BRAIN.tools.find((t) => t.function.name === 'create_presentation')?.function;
+  if (pr) {
+    pr.description = 'Create a real, editable .pptx: a designed cover, then the slides. It should look striking and feel human. ' +
+      'DESIGN: mix layouts so the deck has rhythm: photo slides (image, image_left, image_right), cards (3-4 boxes), big_idea (one bold sentence), timeline, two_column, quote, table, and bullets for at most a third of the slides; stats and chart only with real figures. Give a photo to the cover (cover_image) and to at least a third of the slides: "image" is what to show, as a Wikipedia-style subject ("Burj Khalifa", "Lionel Messi", "Photosynthesis"), and real photos are fetched for it. ' +
+      'WRITING: write like a thoughtful person presenting to friends or colleagues, not like an AI: plain, warm words, active voice, specific facts, names, places and examples, varied sentence length. Slide titles are short claims or questions ("Water built this city", "Why does it matter?"), never "Overview" or "Introduction". No buzzwords (leverage, delve, unlock, seamless, landscape, in today\'s world, game-changer), no emoji. Bullets: 3-5 per slide, 6-16 words, each a real point. ' +
+      'Every slide gets speaker notes of 2-4 natural sentences, as he would say them. Never invent numbers, percentages or statistics: use only figures you are sure of or found with a search. Themes: midnight (dark), ivory (light, elegant), corporate (blue), sunset (warm), ocean (deep blue), forest (green). 8-14 slides unless asked.';
+    const P = pr.parameters.properties;
+    P.theme.enum = ['midnight', 'ivory', 'corporate', 'sunset', 'ocean', 'forest'];
+    P.cover_image = { type: 'string', description: 'What the cover photo shows (a Wikipedia-style subject)' };
+    const it = P.slides.items.properties;
+    it.layout.enum = [...new Set([...it.layout.enum, 'image', 'image_left', 'image_right', 'cards', 'big_idea'])];
+    it.image = { type: 'string', description: 'For image / image_left / image_right (optional on other layouts): what the photo shows, as a Wikipedia-style subject' };
+    it.caption = { type: 'string', description: 'A short caption (image slides) or the line under a big_idea' };
+    it.statement = { type: 'string', description: 'big_idea: the one bold sentence (6-14 words)' };
+    it.cards = { type: 'array', description: 'cards: 3-4 boxes', items: { type: 'object', properties: { heading: { type: 'string' }, text: { type: 'string', description: '1-2 sentences' } } } };
+  }
+}
+
 const HEADSET_NOTES = `
 # Headset-only mode
 - You are running entirely on the user's headset, with no BYTESTEIN server. The headset has its own calendar: use add_event, list_events, update_event and delete_event for appointments and schedules (not set_reminder, which is for simple reminders). Email, Google/Outlook calendars, Canva and PDF files are not available in this mode: if the user asks for them, say in one sentence that they need the BYTESTEIN server on a computer, then offer what you can do.
@@ -453,6 +473,7 @@ async function runTool(name, a, ctx) {
       const kind = { create_presentation: 'pptx', create_word_document: 'docx', create_spreadsheet: 'xlsx' }[name];
       const folder = { pptx: 'Presentations', docx: 'Documents', xlsx: 'Spreadsheets' }[kind];
       const title = a.title || a.sheets?.[0]?.title || a.sheets?.[0]?.name || 'Untitled';
+      if (kind === 'pptx') await slidePhotos(a);
       const { blob, extra } = await makeFile(kind, a);
       const path = await uniquePath(folder, a.filename || title, kind);
       await putFile(path, blob, { title, outline: extra?.outline || '', ...(kind === 'pptx' ? { spec: JSON.parse(JSON.stringify(a)) } : {}) });
@@ -465,6 +486,25 @@ async function runTool(name, a, ctx) {
   }
 }
 
+/** Real photos for a presentation: each "image" subject looked up on Wikipedia, ready to put in the slides. */
+async function slidePhotos(spec) {
+  const want = [];
+  if (spec.cover_image) want.push([spec, 'cover_image', 'coverData']);
+  (spec.slides || []).forEach((sd) => { if (sd?.image) want.push([sd, 'image', 'imageData']); });
+  const { lookup, imageData } = await import('./media.js');
+  const used = new Set();
+  await Promise.all(want.slice(0, 16).map(async ([o, key, out]) => {
+    try {
+      const info = await Promise.race([lookup(String(o[key])), new Promise((ok) => setTimeout(() => ok(null), 8000))]);
+      const pick = (info?.images || []).find((i) => !used.has(i.url) && !/\.svg/i.test(i.url));
+      if (!pick) return;
+      used.add(pick.url);
+      const d = await Promise.race([imageData(pick.url, 1600), new Promise((ok) => setTimeout(() => ok(null), 10000))]);
+      if (d) { o[out] = d; o[out + 'Credit'] = 'Photo: Wikimedia Commons'; }
+    } catch { /* no photo: the slide is laid out without one */ }
+  }));
+}
+
 const title = () => keys().title;
 const turnResult = (reply, ctx, sources = []) => ({ reply, actions: ctx.actions, cards: ctx.cards, pending: [], files: ctx.files, sources });
 
@@ -473,30 +513,47 @@ let holoContext = () => '';
 /** main.js tells the AI what hologram is on display (and which part you picked), so “how tall is it?” just works. */
 export function setHoloContext(fn) { holoContext = () => { try { const t = fn(); return t ? '\n' + t : ''; } catch { return ''; } }; }
 
-const HOLO_RULES = `You design holograms for BYTESTEIN, a mixed-reality assistant. A hologram is a 3D model made of simple parts.
-Answer with JSON only: {"name": short title (2-4 words), "say": one or two spoken sentences to the user (address him as Mahdi Sir once, no lists), "parts": [...], "facts": [up to 4 short facts or design notes]}.
-Each part: {"id": short-kebab-id, "label": what it is (2-5 words), "info": one sentence about it, "shape": one of box | cylinder | hexprism | cone | pyramid | sphere | dome | torus | plane, "size": [width, height, depth] in metres, "pos": [x, y, z] centre in metres (y up, ground at y=0), "rot": [x, y, z] degrees (optional), "taper": top radius ratio for cylinders (optional), "color": one of cyan | blue | teal | green | gold | orange | red | pink | purple | white (optional accent), "real": the part's true real-world colour as "#rrggbb" (always give it: e.g. concrete #b9b6b0, glass #9fc9dd, grass #4f9a3c, water #2f7fc1, red brick #9c4a35)}.
-The hologram is shown as glowing dots in warm orange; "real" is used when the user asks for true colours.
-Use 12 to 70 parts: enough detail that it is clearly recognisable (for buildings: floors, setbacks, windows bands, roof, spire; for vehicles: body, wheels, windows, lights; for objects: their main pieces). Real proportions in metres. Everything stands on or above the ground and touches where it should (no floating gaps unless it really floats).
-Group a design into recognisable pieces (e.g. a house: foundation, walls, roof, door, windows, garden). Colours: mostly cyan; use one or two other colours for important parts.`;
+const HOLO_RULES = `You design holograms for BYTESTEIN, a mixed-reality assistant. A hologram is an accurate 3D model built from parts, shown as glowing dots.
+Answer with JSON only: {"name": short title (2-4 words), "say": one or two spoken sentences to the user (address him as Mahdi Sir once, no lists), "parts": [...], "facts": [up to 5 short facts, each "Label: value" when it is a figure, e.g. "Height: 330 m"]}.
+
+ACCURACY COMES FIRST. If it is a real thing (a building, landmark, vehicle, animal, object), reproduce the REAL one, not a generic version:
+- Recall its real dimensions (height, width, number of floors/sections, proportions) and use them in metres.
+- Copy its real silhouette and structure: the exact number of towers, tiers, columns, arches, windows rows, wheels, legs; where they are; how they taper.
+- If a reference photo is attached, match it closely: outline, proportions, every visible feature.
+- Symmetric features must be placed symmetrically with exact repeated spacing (e.g. 8 columns 4 m apart).
+- For your own ideas (a design the user describes), follow every detail the user gave.
+
+Each part: {"id": short-kebab-id, "label": what it is (2-5 words), "info": one sentence about it, "shape": see below, "size": [width, height, depth] in metres, "pos": [x, y, z] centre in metres (y up, ground at y=0), "rot": [x, y, z] degrees (optional), "real": its true real-world colour "#rrggbb" (always)}.
+Shapes:
+- box | cylinder (optional "taper": top/bottom radius ratio) | hexprism | cone | pyramid | sphere | dome | torus | capsule | plane
+- "lathe": anything round with a changing outline (domes, onion domes, minarets, spires, vases, towers, bottles, columns with capitals): "profile": [[radius 0-1, height 0-1], ...] from bottom (height 0) to top (height 1), radius as a fraction of size[0]/2. Use 6-20 points.
+- "extrude": a footprint pushed straight up (buildings with a non-rectangular plan, Y-shaped or L-shaped towers, star forts): "footprint": [[x, z], ...] in metres around the part's centre (counter-clockwise), height = size[1]; optional "taper".
+- "wedge": a gable roof or ramp (ridge along x). "arch": an arch, span size[0], rise size[1], thickness size[2]. "tube": a hollow cylinder (optional "wall" thickness in metres).
+Use 40 to 160 parts: enough that it is unmistakably the real thing. Break it into its real components (base/podium, each tier or setback, facades, columns, arches, windows bands, balconies, roof elements, spires, antennas; for vehicles body panels, wheels, windows, lights; for living things body segments).
+Everything stands on or above the ground and touches where it should. Colours: "real" is the true colour, used when the user asks for true colours.`;
 
 /** Make a hologram from a description, or change the current one. Returns { name, say, parts, facts }. */
-export async function designHologram({ request, current = null, selected = null }) {
+export async function designHologram({ request, current = null, selected = null, reference = null }) {
   if (!ready()) throw new LocalError(409, `My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`);
   const k = keys();
   const user = current
-    ? `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, color, real }) => ({ id, label, info, shape, size, pos, rot, taper, color, real })), facts: current.facts })}\n` +
+    ? `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, color, real, profile, footprint, wall }) => ({ id, label, info, shape, size, pos, rot, taper, color, real, profile, footprint, wall })), facts: current.facts })}\n` +
       (selected ? `The user is pointing at / has selected the part "${selected.id}" (${selected.label}). "this", "it" or "that part" means this part.\n` : '') +
       `Change it as asked and return the WHOLE updated hologram (keep ids of unchanged parts and their "real" colours, keep the name unless asked). Request: ${request}`
-    : `Create a hologram of: ${request}`;
-  const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'low', max_tokens: 8192, response_format: { type: 'json_object' },
-    messages: [{ role: 'system', content: HOLO_RULES }, { role: 'user', content: user }] }, 40000);
+    : `Create a hologram of: ${request}` + (reference?.text ? `\n\nWhat is known about it (use these real figures):\n${reference.text.slice(0, 2500)}` : '');
+  const content = reference?.image ? [{ type: 'text', text: user + '\n\nThe attached photo shows the real thing: match it.' }, { type: 'image_url', image_url: { url: reference.image } }] : user;
+  const body = (model, effort) => ({ model, reasoning_effort: effort, max_tokens: 32768, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: HOLO_RULES }, { role: 'user', content }] });
+  // a careful design: the stronger Flash model, thinking it through; the lighter model if that one isn't available
+  let g = await gemini('/chat/completions', body(k.designModel || 'gemini-flash-latest', 'medium'), 120000, { hedge: false });
+  if (!g.ok && g.status !== 401) g = await gemini('/chat/completions', body(k.geminiModel, 'low'), 60000, { hedge: false });
   if (!g.ok) throw new LocalError(g.status || 502, `I couldn't design that hologram just now (${geminiWhy(g.text)}).`);
   const raw = g.json.choices?.[0]?.message?.content || '';
   let spec;
   try { spec = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw new LocalError(502, 'The design came back garbled. Please ask again.'); }
   const num = (v, d) => (Number.isFinite(+v) ? +v : d);
-  spec.parts = (Array.isArray(spec.parts) ? spec.parts : []).slice(0, 80).map((p, i) => ({
+  const pairs = (a, n, lo, hi) => (Array.isArray(a) ? a.filter((q) => Array.isArray(q) && q.length >= 2).slice(0, n).map((q) => [Math.max(lo, Math.min(hi, num(q[0], 0))), Math.max(lo, Math.min(hi, num(q[1], 0)))]) : undefined);
+  spec.parts = (Array.isArray(spec.parts) ? spec.parts : []).slice(0, 180).map((p, i) => ({
+    profile: pairs(p.profile, 32, 0, 2), footprint: pairs(p.footprint, 96, -2000, 2000), wall: p.wall != null ? Math.max(0.001, num(p.wall, 0.1)) : undefined,
     id: String(p.id || 'part-' + i).slice(0, 40), label: String(p.label || p.id || 'Part').slice(0, 60), info: String(p.info || '').slice(0, 240),
     shape: String(p.shape || 'box').toLowerCase(), size: [0, 1, 2].map((j) => Math.max(0.01, num(p.size?.[j], 1))), pos: [0, 1, 2].map((j) => num(p.pos?.[j], 0)),
     rot: p.rot ? [0, 1, 2].map((j) => num(p.rot[j], 0)) : undefined, taper: p.taper != null ? num(p.taper, 1) : undefined, color: p.color,

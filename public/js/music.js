@@ -74,6 +74,10 @@ function onStateChange(e) {
 function onError(e) {
   // 100: removed or private; 101/150: its owner doesn't allow it outside YouTube. Skip it.
   errors++;
+  // the playlist itself won't load here: play its songs one by one instead
+  if (current?.list && current.fallback?.length && ((player?.getPlaylist?.()?.length || 0) <= 1 || errors >= 6)) {
+    const { name, fallback } = current; playPlaylist({ name, videos: fallback }, { shuffle: wantShuffle }); return;
+  }
   if (current?.list && errors < 6 && (player?.getPlaylist?.()?.length || 0) > 1) { player.nextVideo(); return; }
   const why = current?.list ? 'That playlist can’t be played here: it may be private, or its songs aren’t allowed outside YouTube.'
     : 'That video can’t be played here: its owner doesn’t allow it outside YouTube.';
@@ -110,6 +114,7 @@ function watch() {
   const mine = current;
   watchT = [
     setTimeout(() => { if (current === mine && mode === 'loading') { player?.playVideo?.(); } }, 6000),
+    setTimeout(() => { if (current === mine && mode === 'loading' && mine.list && mine.fallback?.length) playPlaylist({ name: mine.name, videos: mine.fallback }, { shuffle: wantShuffle }); }, 10000),
     setTimeout(() => {
       if (current !== mine || mode !== 'loading') return;
       window.dispatchEvent(new CustomEvent('bytestein:music', { detail: 'The song hasn’t started. Tap the play button in Music to start it.', open: true }));
@@ -126,7 +131,7 @@ export function tapPlay() {
 /** Play one of your playlists (or a single video you added). */
 export async function playPlaylist(pl, { shuffle = false } = {}) {
   const p = await loadApi();
-  current = { name: pl.name, list: pl.list, video: pl.video, videos: pl.videos };
+  current = { name: pl.name, list: pl.list, video: pl.video, videos: pl.videos, fallback: pl.fallback };
   info = { title: '', channel: '', index: 0, count: 0 };
   mode = 'loading'; errors = 0; wantShuffle = shuffle;
   publish();
@@ -182,7 +187,10 @@ try { localStorage.removeItem('bytestein.playlists'); } catch { /* old song-list
 // Playlists ready on every headset. Each has the words you might say for it ("play latmiyas", "play demon slayer"…).
 // Song lists were picked on YouTube by name; the others are public YouTube playlists.
 const BUILT_IN = [
-  { name: 'My playlist', alias: ['mine', 'my songs', 'favourites', 'favorites'], videos: ['iYZIUtDAFIw', 'CmWOpmoQlow', '3SqhXiimlrg', 'WBN3Vh_l03I'] },
+  // Mahdi's own YouTube Music playlist: played from YouTube, so songs he adds there come too (the list below is the backup)
+  { name: 'Byte voice', alias: ['byte voice', 'bytevoice', 'my playlist', 'mine', 'my songs', 'my music', 'favourites', 'favorites', 'my youtube music'], list: 'PLFlGsmHefYv8',
+    fallback: ['N_WZBudJ0PM', '_VojBDwe5W0', 'TYmsXSKkGPw', 'uMrbQxCH9Uc', '3wQiyOmAUOA', 'CmWOpmoQlow', 'N1l7T-Am-qc', 'uNQV2Un3BPE', 'oJI7234BWHI', 'OUOus9lBI98', 'A49m_JV4b_M', 'iQYxjOAAbu4', 'dY0Lwe385S4', 'I2T3shUBQXA', 'oPT5A6AVU0E', 'qNB2IRuOluU', 'LmTqGQ4QgvA', 'Uzz0RdMnbBc', 'kwtwd7L5-hg'] },
+  { name: 'My first playlist', alias: ['first playlist', 'old playlist', 'four songs'], videos: ['iYZIUtDAFIw', 'CmWOpmoQlow', '3SqhXiimlrg', 'WBN3Vh_l03I'] },
   { name: 'Latmiyas', alias: ['latmiya', 'latmiyat', 'latmiyas', 'latmeya', 'latmia', 'lutmiya', 'لطميات', 'noha', 'nohas', 'nauha', 'muharram', 'husseini', 'hussaini', 'majlis'], list: 'PLWQysuFdHTO09fzL5OKfwcpWmEWZ6aa4m' },
   { name: 'Latmiyas Muharram 1448', alias: ['new latmiyas', 'latest latmiyas', 'muharram 2026', 'this year latmiyas', '1448'], list: 'PL1h40GIVm4MO1i5oWwRKZNJOfdvUrYe3L' },
   { name: 'Basim Karbalaei', alias: ['basim', 'basem', 'bassem', 'karbalaei', 'karbalai', 'باسم الكربلائي'], list: 'PLF_m-6AWZP46WHabfgwfGljzH6kjJmZKc' },

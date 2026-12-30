@@ -47,3 +47,14 @@ export function factsFrom(info) {
   for (const sentence of (info.extract || '').split(/(?<=\.)\s+/).slice(0, 3)) if (sentence.length > 20) out.push(sentence.slice(0, 160));
   return out.slice(0, 5);
 }
+
+/** A picture as a small JPEG data address (for Gemini to look at). Null if it can't be read. */
+export async function imageData(url, max = 768) {
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85);
+  } catch { return null; }
+}

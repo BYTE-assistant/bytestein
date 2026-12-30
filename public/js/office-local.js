@@ -27,7 +27,25 @@ const THEMES = {
   midnight: { bg: '14161B', panel: '1F232B', title: 'FFFFFF', text: 'D4D8DF', muted: '8B93A1', accent: 'C9D3E0', accent2: '7FA7D9', series: ['C9D3E0', '7FA7D9', '8E9AAF', '5C6B80', 'E0C9A6', 'A7C4B5'] },
   ivory: { bg: 'F7F6F3', panel: 'FFFFFF', title: '1E2430', text: '3A4150', muted: '7A8190', accent: '2F3A4A', accent2: 'B08D57', series: ['2F3A4A', 'B08D57', '6E8CA8', '9AA5B1', 'C46B4E', '5E8C6A'] },
   corporate: { bg: 'FFFFFF', panel: 'F2F5F9', title: '0F2747', text: '33415C', muted: '7B879C', accent: '1F5FAD', accent2: '18A0A0', series: ['1F5FAD', '18A0A0', 'F2A541', '8B5CF6', 'E4572E', '7B879C'] },
+  sunset: { bg: 'FFF8F1', panel: 'FFFFFF', title: '3B1F14', text: '4E3328', muted: '9A7B6C', accent: 'E2683C', accent2: 'F2A541', series: ['E2683C', 'F2A541', 'B5446E', '5B8E7D', '7A4E3B', 'D9B08C'] },
+  ocean: { bg: '0B1E33', panel: '12304F', title: 'FFFFFF', text: 'D2E3F3', muted: '8DA9C4', accent: '4FC3F7', accent2: '29B6A8', series: ['4FC3F7', '29B6A8', 'FFD166', 'EF8354', 'A7C4E5', '6C8EBF'] },
+  forest: { bg: 'F4F6F1', panel: 'FFFFFF', title: '1D3322', text: '33493A', muted: '7D8C80', accent: '2F7D4F', accent2: 'C08B3E', series: ['2F7D4F', 'C08B3E', '6BA368', '3E6E8E', 'A65D3F', '9BB39E'] },
 };
+
+/** A photo cropped to fill a box exactly (w×h in inches), as pptx image data. */
+async function fill(dataUrl, w, h) {
+  if (!dataUrl) return null;
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = dataUrl; });
+    const want = w / h, have = img.naturalWidth / img.naturalHeight;
+    let sw = img.naturalWidth, sh = img.naturalHeight;
+    if (have > want) sw = sh * want; else sh = sw / want;
+    const k = Math.min(1, 1600 / Math.max(sw, sh)), c = document.createElement('canvas');
+    c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+    c.getContext('2d').drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) * 0.35, sw, sh, 0, 0, c.width, c.height); // keep a little more of the top (faces, tops of buildings)
+    return c.toDataURL('image/jpeg', 0.86).replace(/^data:/, '');
+  } catch { return null; }
+}
 
 async function pptx(PptxGenJS, spec) {
   const th = THEMES[spec.theme] || THEMES.midnight, font = 'Calibri';
@@ -78,22 +96,75 @@ async function pptx(PptxGenJS, spec) {
     slide.addTable(out, { x, y, w, fontFace: font, border: { type: 'none' }, rowH: 0.5, autoPage: false });
   };
 
-  // cover
+  const photo = async (slide, d, x, y, w, h, round = 0) => {
+    const data = await fill(d, w, h);
+    if (!data) return false;
+    slide.addImage({ data, x, y, w, h, ...(round ? { rounding: false } : {}) });
+    return true;
+  };
+  const dim = (slide, x, y, w, h, t = 45) => slide.addShape(S.rect, { x, y, w, h, fill: { color: '000000', transparency: t }, line: { color: '000000', transparency: 100, width: 0 } });
+
+  // cover: a full photo with the title over it when there is one
   let s = pres.addSlide();
   s.background = { color: th.bg };
-  R(s, 0, 0, 0.35, 7.5, th.accent2);
-  R(s, 0.9, 4.35, 2.2, 0.06, th.accent);
-  T(s, 0.9, 2.0, 11, 2.2, spec.title || 'Presentation', 48, th.title, true, 'left', 'bottom');
-  if (spec.subtitle) T(s, 0.9, 4.6, 11, 1, spec.subtitle, 22, th.muted);
-  T(s, 0.9, 6.5, 11, 0.5, spec.byline || today(), 14, th.muted);
+  if (spec.coverData && await photo(s, spec.coverData, 0, 0, 13.33, 7.5)) {
+    dim(s, 0, 0, 13.33, 7.5, 62); dim(s, 0, 3.4, 13.33, 4.1, 35);
+    R(s, 0.9, 4.95, 2.2, 0.07, th.accent2);
+    T(s, 0.9, 2.6, 11.5, 2.2, spec.title || 'Presentation', 50, 'FFFFFF', true, 'left', 'bottom');
+    if (spec.subtitle) T(s, 0.9, 5.2, 11, 1, spec.subtitle, 22, 'E8E8E8');
+    T(s, 0.9, 6.55, 11, 0.5, spec.byline || today(), 14, 'D0D0D0');
+  } else {
+    R(s, 0, 0, 0.35, 7.5, th.accent2);
+    R(s, 0.9, 4.35, 2.2, 0.06, th.accent);
+    T(s, 0.9, 2.0, 11, 2.2, spec.title || 'Presentation', 48, th.title, true, 'left', 'bottom');
+    if (spec.subtitle) T(s, 0.9, 4.6, 11, 1, spec.subtitle, 22, th.muted);
+    T(s, 0.9, 6.5, 11, 0.5, spec.byline || today(), 14, th.muted);
+  }
 
   const slides = spec.slides || [];
-  slides.forEach((sd, i) => {
-    const num = i + 1, lay = sd.layout || 'bullets';
+  for (const [i, sd] of slides.entries()) {
+    const num = i + 1;
+    let lay = sd.layout || 'bullets';
+    if (['image', 'image_left', 'image_right'].includes(lay) && !sd.imageData) lay = sd.bullets?.length ? 'bullets' : 'big_idea'; // no photo found
     s = pres.addSlide();
     s.background = { color: th.bg };
     const top = 1.55, left = 0.85, cw = 11.65, chh = 5.1;
-    if (lay === 'section') {
+    if (lay === 'image') { // a full photo, the title and a caption over it
+      await photo(s, sd.imageData, 0, 0, 13.33, 7.5);
+      dim(s, 0, 4.4, 13.33, 3.1, 30);
+      T(s, 0.85, 4.75, 11.6, 1.2, sd.title || '', 38, 'FFFFFF', true, 'left', 'bottom');
+      if (sd.caption || sd.subtitle) T(s, 0.85, 6.0, 11.6, 0.9, sd.caption || sd.subtitle, 18, 'E6E6E6');
+      T(s, 11.9, 6.95, 1.0, 0.35, String(num), 11, 'D0D0D0', false, 'right');
+    } else if (lay === 'image_left' || lay === 'image_right') { // half photo, half words
+      const L = lay === 'image_left', px = L ? 0 : 6.67;
+      await photo(s, sd.imageData, px, 0, 6.66, 7.5);
+      const x = L ? 7.25 : 0.85;
+      R(s, x, 1.05, 0.08, 0.62, th.accent2);
+      T(s, x + 0.25, 0.9, 5.3, 1.0, sd.title || '', 28, th.title, true, 'left', 'middle');
+      if (sd.bullets?.length) bullets(s, sd.bullets, x + 0.25, 2.2, 5.2, 4.4, sd.bullets.length <= 3 ? 19 : 17);
+      else if (sd.caption) T(s, x + 0.25, 2.2, 5.2, 4.2, sd.caption, 20, th.text);
+      if (sd.caption && sd.bullets?.length) T(s, x + 0.25, 6.55, 5.2, 0.5, sd.caption, 12, th.muted);
+      T(s, 11.9, 6.95, 1.0, 0.35, String(num), 11, L ? th.muted : 'FFFFFF', false, 'right');
+    } else if (lay === 'big_idea') { // one bold sentence
+      R(s, 0, 0, 13.33, 7.5, th.accent);
+      if (sd.imageData) { await photo(s, sd.imageData, 0, 0, 13.33, 7.5); dim(s, 0, 0, 13.33, 7.5, 35); }
+      const light = !sd.imageData && ['FFFFFF', 'F7F6F3', 'FFF8F1', 'F4F6F1'].includes(th.bg) ? 'FFFFFF' : 'FFFFFF';
+      R(s, 0.9, 2.05, 1.2, 0.07, th.accent2);
+      T(s, 0.9, 2.3, 11.5, 2.6, sd.statement || sd.title || '', 40, light, true, 'left', 'middle');
+      if (sd.caption || sd.subtitle) T(s, 0.9, 5.0, 11.5, 1.0, sd.caption || sd.subtitle, 20, 'EDEDED');
+    } else if (lay === 'cards') { // 3-4 boxes with a coloured top
+      header(s, sd.title || '', num);
+      const cards = (sd.cards || []).slice(0, 4), n = Math.max(cards.length, 1), gap = 0.35, bw = (cw - gap * (n - 1)) / n;
+      cards.forEach((c, k) => {
+        const x = left + k * (bw + gap), col = th.series[k % th.series.length];
+        R(s, x, top + 0.3, bw, 4.6, th.panel, S.roundRect, 0.12);
+        R(s, x, top + 0.3, bw, 0.12, col);
+        T(s, x + 0.3, top + 0.65, 0.9, 0.7, String(k + 1).padStart(2, '0'), 26, col, true);
+        T(s, x + 0.3, top + 1.45, bw - 0.6, 0.9, c.heading || '', 20, th.title, true);
+        T(s, x + 0.3, top + 2.4, bw - 0.6, 2.3, c.text || '', 15, th.text);
+      });
+      if (sd.caption) T(s, left, top + 5.05, cw, 0.5, sd.caption, 13, th.muted);
+    } else if (lay === 'section') {
       R(s, 0.9, 3.55, 1.4, 0.06, th.accent2);
       T(s, 0.9, 2.2, 11.5, 1.3, sd.title, 40, th.title, true, 'left', 'bottom');
       if (sd.subtitle) T(s, 0.9, 3.8, 11.5, 1, sd.subtitle, 20, th.muted);
@@ -138,10 +209,13 @@ async function pptx(PptxGenJS, spec) {
           T(s, cx - seg / 2 + 0.1, y - 1.4, seg - 0.2, 1.1, st.label, 18, th.title, true, 'center', 'bottom');
           T(s, cx - seg / 2 + 0.1, y + 0.45, seg - 0.2, 2.2, st.detail, 14, th.text, false, 'center');
         });
+      } else if (sd.imageData) { // bullets beside a photo
+        bullets(s, sd.bullets, left, top, 6.6, chh, (sd.bullets || []).length <= 3 ? 22 : 19);
+        await photo(s, sd.imageData, 7.85, top, 4.65, chh);
       } else bullets(s, sd.bullets, left, top, cw, chh);
     }
     if (sd.notes) s.addNotes(str(sd.notes));
-  });
+  }
   const blob = await pres.write({ outputType: 'blob' });
   const outline = [spec.title, spec.subtitle, '', ...slides.map((sd, i) => `${i + 2}. ${sd.title || sd.quote || ''}`)].filter((l) => l != null).join('\n');
   return { blob, extra: { outline, count: { slides: slides.length + 1 } } };
