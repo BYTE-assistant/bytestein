@@ -14,11 +14,12 @@ import { state, set, prefs, savePrefs, on } from './state.js';
 import { get, post, getKey, setKey, ApiError, setLocalMode } from './api.js';
 import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash, restoreKeys, setHoloContext, designHologram } from './local.js';
 import { HoloStage } from './holostage.js';
-import { builtIn, mergeSpecs } from './holo.js';
+import { builtIn, mergeSpecs, earthSpec } from './holo.js';
+import { Console, MuteButton } from './console.js';
 import * as projects from './projects.js';
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
 import { initToday } from './today.js';
-import { wall } from './time.js';
+import { wall, zone } from './time.js';
 import * as voiceLock from './voicelock.js';
 import * as todos from './todos.js';
 import * as music from './music.js';
@@ -92,13 +93,9 @@ let sysFrames = 0, sysTime = 0; const startedAt = Date.now();
 const spawn = { v: 0, target: 0, applied: -1, homes: new Map() };
 const STAY = new Set(['caption', 'nowplaying', 'travel']); // always there: what BYTESTEIN says, the song, the 360° bar
 const easeOutBack = (x) => { const c = 1.35; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
-function spawnPanels(on) {
-  const t = on ? 1 : 0;
-  if (t === spawn.target) return false;
-  if (!on) captureHomes(); // panels you moved go back to where you put them next time
-  spawn.target = t;
-  return true;
-}
+// The old glass panels are gone from this design (spawn.target stays 0): "bring up the panels / console" brings out
+// the curved control console instead.
+function spawnPanels(on) { return consoleBar.show(on); }
 function captureHomes() {
   for (const [id, p] of Object.entries(panels)) if (!STAY.has(id)) spawn.homes.set(id, { pos: p.mesh.position.clone(), scale: p.mesh.scale.clone() });
 }
@@ -122,7 +119,8 @@ function applySpawn() {
   headset.visible = all && !state.sleep && !state.travel;
 }
 let travelSphere;
-let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo;
+let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn;
+let designCache = null, holoWasOpen = false;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
 
@@ -283,6 +281,38 @@ function start() {
     onAction: (a, h) => assistant.holoAction(a, h),
     pulse: (id) => { const c = controllers.find((x) => x.uuid === id); if (c) pulse(c, 0.5, 40); },
   });
+  // the console and the mute button
+  const youAre = () => { const L = state.location; return L && !L.error && L.lat != null ? { lat: L.lat, lon: L.lon, label: [L.address?.place, L.address?.street, L.label].filter(Boolean).join(', ') || L.label || '' } : null; };
+  const designList = () => {
+    if (!designCache) { const L = projects.list(); designCache = [...L, ...[builtIn('burj khalifa'), earthSpec()].filter((x) => !L.some((p) => p.name === x.name))]; }
+    return designCache;
+  };
+  projects.onChange(() => { designCache = null; });
+  const speakBars = new Array(24).fill(0);
+  consoleBar = new Console({
+    holo: () => holo.active,
+    mic: () => {
+      const speaking = state.assistant === 'speaking';
+      let spectrum = null;
+      if (speaking) { const l = voice.speakLevel(), t = performance.now() / 90; for (let i = 0; i < speakBars.length; i++) speakBars[i] = l * (0.55 + 0.45 * Math.sin(t + i * 1.3)); spectrum = speakBars; } else if (!prefs.micMuted && state.mic.active) spectrum = voice.micSpectrum();
+      return { muted: !!prefs.micMuted, state: state.sleep ? 'sleep' : state.assistant, level: state.mic.level || 0, spectrum };
+    },
+    locked: () => !prefs.followMe,
+    toggleLock: () => actions.toggleLock(),
+    toggleMic: () => { ensureAudio(); if (!state.mic.active) return; savePrefs({ micMuted: !prefs.micMuted }); voice.applyMute(); },
+    designs: () => { const L = designList(), h = holo.active; if (!h) return { i: 0, n: 0, list: L }; const i = L.findIndex((p) => (h.spec.id && p.id === h.spec.id) || p.name === h.spec.name); return { i: Math.max(0, i), cur: i, n: L.length, list: L }; },
+    swipe: (dir) => assistant.swipeDesign(dir),
+    edit: (a) => assistant.editAction(a),
+    spawn3D: () => assistant.spawn3D(),
+    open: () => windows.view,
+    openWindow: (v) => openWindow(v),
+    clock: () => wall().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() }),
+    battery: () => (state.battery && !state.battery.unsupported ? state.battery : null),
+  });
+  dash.add(consoleBar.mesh);
+  muteBtn = new MuteButton({ mic: () => ({ muted: !!prefs.micMuted }), toggleMic: () => consoleBar.h.toggleMic() });
+  dash.add(muteBtn.mesh);
+  on('location', () => { const L = youAre(); for (const h of holo.items) if (h.kind === 'globe') h.setLocation(L); });
   setHoloContext(() => {
     const h = holo.active;
     if (!h) return '';
@@ -321,6 +351,10 @@ function start() {
       merge: (a, b) => mergeSpecs(a, b),
       design: (o) => designHologram(o),
       projects,
+      designs: () => consoleBar.h.designs(),
+      earth: () => earthSpec(youAre()),
+      you: () => youAre(),
+      console: consoleBar,
     },
   } });
 
@@ -328,7 +362,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, projects, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -421,7 +455,9 @@ function layout() {
     if (p && Array.isArray(m)) { p.mesh.position.set(m[0], m[1], m[2]); p.mesh.rotation.set(0, m[3], 0); }
   }
   placeGlobe();
-  holo?.layout(R, xr, near);
+  holo?.layout(R, xr, near, s);
+  consoleBar?.layout(R, xr, near, s);
+  muteBtn?.layout(R, xr, s);
   panels.caption.mesh.userData.home = panels.caption.mesh.position.clone();
   captureHomes();
   sphereHome.pos.copy(sphere.group.position); sphereHome.scale = sphere.group.scale.x;
@@ -694,11 +730,12 @@ Assistant.prototype.onUtterance = function (text, err) {
 // ------------------------------------------------------------------ input (mouse in 2D, controllers & hands in the headset)
 const pointer = new THREE.Vector2();
 let hoverTarget = null, desktopRay = false;
-let yaw = 0, pitch = 0, drag = null, mouseHolo = null, mouseDrag = null;
+let yaw = 0, pitch = 0, drag = null, mouseHolo = null, mouseDrag = null, mouseEdit = null;
+const _plane = new THREE.Plane();
 
 function hitTest(ray) {
   raycaster.ray.copy(ray);
-  const meshes = [windows.panel.mesh, ...holo.barMeshes(), ...Object.values(panels).map((p) => p.mesh)].filter((m) => m.visible && m.material.opacity > 0.15);
+  const meshes = [windows.panel.mesh, consoleBar.mesh, muteBtn.mesh, ...Object.values(panels).map((p) => p.mesh)].filter((m) => m.visible && m.material.opacity > 0.15);
   const hits = raycaster.intersectObjects(meshes, false);
   for (const h of hits) {
     const p = h.object.userData.panel;
@@ -739,12 +776,13 @@ function handPos(c, out) {
 }
 /** Letting go (pinch opened, trigger released). */
 function releaseHand(c) {
-  c.userData.drag = null;
+  const dr = c.userData.drag; c.userData.drag = null; dr?.region.onEnd?.();
   if (!c.userData.holoGrab) return;
   c.userData.holoGrab = false;
   holoResult(holo.grabEnd(c.uuid));
 }
 function holoResult(r) {
+  if (r?.edited) assistant.holoEdited(r.edited, r.rebuild);
   if (r?.tap) assistant.holoTap(r.tap.holo, r.tap.part);
   if (r?.drop) assistant.holoDrop(r.drop.moving, r.drop.onto);
 }
@@ -764,6 +802,7 @@ function setupInput() {
     return raycaster.ray.clone();
   };
   el.addEventListener('pointermove', (e) => {
+    if (mouseEdit) { raycaster.ray.copy(toRay(e)); const pt = raycaster.ray.intersectPlane(_plane, new THREE.Vector3()); if (pt) holo.grabMove('mouse', pt); return; }
     if (mouseHolo) { // turning a hologram with the mouse
       const dx = e.clientX - mouseHolo.x; mouseHolo.moved += Math.abs(e.movementX || 0);
       mouseHolo.h.setYaw(mouseHolo.yaw + dx * 0.012); return;
@@ -781,13 +820,18 @@ function setupInput() {
   });
   el.addEventListener('pointerdown', (e) => {
     const hit = hitTest(toRay(e));
-    if (hit?.holo) { ensureAudio(); hit.holo.autoSpin = false; holo.active = hit.holo; mouseHolo = { h: hit.holo, part: hit.part, x: e.clientX, yaw: hit.holo.yaw, moved: 0 }; return; }
+    if (hit?.holo && hit.holo.editing) { // edit mode: drag a part to move it
+      ensureAudio(); holo.grabStart('mouse', hit.point, hit);
+      _plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), hit.point); mouseEdit = true; return;
+    }
+    if (hit?.holo) { ensureAudio(); hit.holo.autoSpin = false; holo.setActive(hit.holo); mouseHolo = { h: hit.holo, part: hit.part, x: e.clientX, yaw: hit.holo.yaw, moved: 0 }; return; }
     if (hit?.region?.onDrag) { mouseDrag = { panel: hit.panel, region: hit.region }; hit.region.onDrag(hit.local); return; }
     if (!hit || (!hit.region && !hit.sphere)) drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
     else activate(hit);
   });
   addEventListener('pointerup', () => {
-    drag = null; mouseDrag = null;
+    drag = null; mouseDrag?.region.onEnd?.(); mouseDrag = null;
+    if (mouseEdit) { const r = holo.grabEnd('mouse'); mouseEdit = null; holoResult(r); return; }
     if (mouseHolo) { const m = mouseHolo; mouseHolo = null; if (m.moved < 4) holoResult({ tap: { holo: m.h, part: m.part } }); }
   });
   el.addEventListener('wheel', (e) => { if (windows.view) windows.scrollBy(e.deltaY * 0.6); }, { passive: true });
@@ -1108,10 +1152,14 @@ function frame(t, xrFrame) {
   }
 
   if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.pinched || c.userData.touching) || holo.grabbing(), controllers.some((c) => c.userData.grab || c.userData.touching || c.userData.holoGrab || c.userData.drag));
-  holo.update(dt, time);
+  holo.update(dt, time, sphere.uniforms.uPixel.value);
+  if (holo.open && !holoWasOpen) consoleBar.show(true); // a hologram brings its controls with it
+  holoWasOpen = holo.open;
+  consoleBar.update(dt);
+  muteBtn.update(dt, !consoleBar.out && !state.travel);
 
   // headset float
-  if (headset.userData.base) {
+  if (headset.visible && headset.userData.base) {
     headset.position.y = headset.userData.base.y + Math.sin(time * 0.9) * 0.008;
     headset.userData.setAngle(PHOTO_ANGLE); // the photo, facing you
     headset.rotation.z = Math.sin(time * 0.6) * 0.02; // gentle sway
@@ -1139,7 +1187,7 @@ function frame(t, xrFrame) {
     if (!cap.userData.home) cap.userData.home = cap.position.clone();
     const capAt = (cy) => (state.xr.active ? placementXR : placement)(630, cy, panels.caption.R, prefs.uiScale * (state.xr.active ? 0.8 : 1)).position;
     // above a hologram; under the big sphere when it is alone; in its place among the panels
-    const capTo = holo.open ? capAt(92) : spawn.v < 0.5 ? capAt(575) : cap.userData.home;
+    const capTo = holo.open ? capAt(92) : consoleBar.out ? capAt(548) : capAt(575);
     cap.position.lerp(capTo, k);
   }
 
@@ -1152,12 +1200,11 @@ function frame(t, xrFrame) {
   const size = renderer.getDrawingBufferSize(_size);
   sphere.update(dt, time, { level, camera: viewCam, hands, pointer: desktopRay ? { pos: desktopRay, strength: 0.6 } : null, pixelRatio: 1,
     viewportHeight: inXR ? size.y : size.y });
-  globe.clipTo(panels.location, viewCam.getWorldPosition(_eye));
-  globe.update(dt, time);
+  if (globe.group.visible) { globe.clipTo(panels.location, viewCam.getWorldPosition(_eye)); globe.update(dt, time); }
 
   // sound bars: GPU only; the mic panel's canvas redraws only when its label would change
   if (travelSphere.mesh.visible) travelSphere.update(dt, viewCam.getWorldPosition(_eye));
-  micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
+  if (panels.mic.mesh.visible) micWave.update(dt, state.mic.active && !prefs.micMuted ? voice.micSpectrum() : null);
   // system panel: frame rate, memory and network, refreshed once a second
   sysFrames++; sysTime += dt;
   if (sysTime >= 5) { // every 5 s: redrawing a panel costs a frame's worth of work on the Quest
@@ -1174,7 +1221,7 @@ function frame(t, xrFrame) {
   if (micKey !== lastMicKey) { lastMicKey = micKey; panels.mic.dirty = true; }
   const T = (state.xr.active && THEMES[state.effectiveTheme + 'XR']) || THEMES[state.effectiveTheme];
   if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); Object.values(panels).forEach((p) => { p.dirty = true; }); windows.panel.dirty = true; sphere.setBacking(T.name === 'light' && state.xr.active ? 0.9 : 0); }
-  for (const p of Object.values(panels)) if (p.dirty) p.redraw(T);
+  for (const p of Object.values(panels)) if (p.dirty && p.mesh.visible) p.redraw(T);
   if (windows.panel.dirty && windows.view) windows.panel.redraw(T);
   if (windows.wx.mesh.visible) windows.wx.update(dt, windows.panel.material.opacity);
   if (windows.map.mesh.visible) windows.map.update(dt, windows.panel.material.opacity);
