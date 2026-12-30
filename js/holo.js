@@ -6,6 +6,7 @@
 // The console under it (console.js) and your hands (holostage.js) control it.
 import * as THREE from 'three';
 import { cutPerson } from './cutout.js';
+import { detectPose, bodyDots } from './body3d.js';
 import { roundRectPath, text } from './glass.js';
 import { landTexture, latLonToVec } from './globe.js';
 
@@ -86,6 +87,35 @@ function geometryFor(part) {
     }
     case 'torus': case 'ring': { const g = new THREE.TorusGeometry(Math.max(0.01, sx / 2 - sy / 2), sy / 2, 12, seg); g.rotateX(Math.PI / 2); return g; }
     case 'plane': { const g = new THREE.BoxGeometry(sx, Math.max(0.002, sy), sz); return g; }
+    case 'capsule': { const r = sx / 2, g = new THREE.CapsuleGeometry(r, Math.max(0.001, sy - sx), 6, seg); g.scale(1, 1, sz / sx || 1); return g; }
+    case 'lathe': { // a round outline turned about the vertical axis (domes, minarets, vases, towers): profile [[radius 0-1, height 0-1], …]
+      const prof = (part.profile || []).filter((q) => Array.isArray(q) && q.length >= 2).map(([r, y]) => new THREE.Vector2(Math.max(0, +r || 0) * sx / 2, (+y || 0) * sy - sy / 2));
+      if (prof.length < 2) return new THREE.CylinderGeometry(sx / 2, sx / 2, sy, seg);
+      const g = new THREE.LatheGeometry(prof, seg); g.scale(1, 1, sz / sx || 1); return g;
+    }
+    case 'tube': { // a hollow cylinder (pipes, rings of columns' bases, chimneys)
+      const ro = sx / 2, ri = Math.max(0.001, ro - (part.wall || sx * 0.12)), h = sy / 2;
+      const g = new THREE.LatheGeometry([new THREE.Vector2(ri, -h), new THREE.Vector2(ro, -h), new THREE.Vector2(ro, h), new THREE.Vector2(ri, h), new THREE.Vector2(ri, -h)], seg);
+      g.scale(1, 1, sz / sx || 1); return g;
+    }
+    case 'extrude': { // a floor plan pushed up: footprint [[x, z], …] in metres around the part's centre, height = size[1]
+      const pts = (part.footprint || []).filter((q) => Array.isArray(q) && q.length >= 2).map(([x, z]) => new THREE.Vector2(+x || 0, -(+z || 0)));
+      if (pts.length < 3) return new THREE.BoxGeometry(sx, sy, sz);
+      const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: sy, bevelEnabled: false, steps: 1 });
+      g.rotateX(-Math.PI / 2); g.translate(0, -sy / 2, 0);
+      if (part.taper != null && part.taper !== 1) { const P = g.attributes.position; for (let i = 0; i < P.count; i++) { const k = 1 + (part.taper - 1) * ((P.getY(i) + sy / 2) / sy); P.setX(i, P.getX(i) * k); P.setZ(i, P.getZ(i) * k); } P.needsUpdate = true; g.computeVertexNormals(); }
+      return g;
+    }
+    case 'wedge': case 'roof': { // a gable roof / ramp: ridge along x at the top, sloping down to the front and back
+      const x = sx / 2, y = sy / 2, z = sz / 2;
+      const v = [[-x, -y, z], [x, -y, z], [x, -y, -z], [-x, -y, -z], [-x, y, 0], [x, y, 0]];
+      const f = [[0, 1, 5], [0, 5, 4], [2, 3, 4], [2, 4, 5], [3, 0, 4], [1, 2, 5], [0, 3, 2], [0, 2, 1]];
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(f.flat().flatMap((i) => v[i]), 3)); g.computeVertexNormals(); return g;
+    }
+    case 'arch': { // an arch: span = size[0], rise = size[1], thickness = size[2]
+      const t = Math.min(sz, sx / 3), g = new THREE.TorusGeometry(Math.max(0.01, sx / 2 - t / 2), t / 2, 8, seg, Math.PI);
+      g.scale(1, (sy - t / 2) / Math.max(0.01, sx / 2 - t / 2), 1); g.translate(0, -sy / 2, 0); return g;
+    }
     default: return new THREE.BoxGeometry(sx, sy, sz);
   }
 }
@@ -206,7 +236,7 @@ export class Hologram {
     this.spec = spec;
     this.build = (this.build || 0) + 1;
     for (const g of this.parts || []) g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== HIT_MAT) { o.material.map?.dispose(); o.material.dispose(); } });
-    this.model.clear(); this.parts = []; this.hits = []; this.globe = null; this.body = false; this.whole = 1; this.snapshot = null;
+    this.model.clear(); this.parts = []; this.hits = []; this.globe = null; this.body = false; this.body3d = false; this.whole = 1; this.snapshot = null;
     this.tilt.rotation.set(0, 0, 0); this.tilt.position.set(0, 0, 0); this.tiltT = 0;
     this.shared.uPhoto.value = spec.kind === 'photo' ? 1 : 0;
     if (spec.kind === 'globe') this.buildGlobe(spec);
@@ -342,7 +372,13 @@ export class Hologram {
         if (c2 && !c2.cutOff) { cut = c2; spec.image = url; break; }
       }
       if (build !== this.build) return;
-      if (cut) return this.buildBody(spec, cut);
+      if (cut) {
+        // a real 3D body around their pose; the flat cut-out only if no pose can be found
+        const pose = await detectPose(cut.canvas).catch((e) => { console.warn('pose', e); return null; });
+        if (build !== this.build) return;
+        if (pose) return this.buildBody3D(spec, cut, pose);
+        return this.buildBody(spec, cut);
+      }
     }
     const W = 170, H = Math.max(40, Math.min(240, Math.round(W * img.naturalHeight / img.naturalWidth)));
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -379,6 +415,25 @@ export class Hologram {
     this.normalise();
     this.shared.uReveal.value = 0;
     this.autoSpin = false; this.yaw = 0; // a picture faces you
+  }
+
+  /** A person as a whole 3D body of dots, posed like in the picture, with its colours (see body3d.js). */
+  buildBody3D(spec, cut, pose) {
+    const { pos, col } = bodyDots(cut, pose);
+    const part = spec.parts?.[0] || { id: 'figure', label: spec.name };
+    const grp = new THREE.Group();
+    const { pts, u } = this.partMaterials(part, new THREE.Color(1, 1, 1));
+    const geo = pointGeometry(pos, col); geo.computeBoundingBox();
+    const points = new THREE.Points(geo, pts); points.frustumCulled = false;
+    const bb = geo.boundingBox, sz = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3());
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(sz.x, sz.y, sz.z), HIT_MAT); hit.position.copy(c); hit.userData.part = part;
+    grp.add(points, hit); this.hits.push(hit);
+    grp.userData = { part, home: new THREE.Vector3(), out: new THREE.Vector3(), u };
+    this.model.add(grp); this.parts.push(grp);
+    this.normalise();
+    this.shared.uReveal.value = 0;
+    this.body = true; this.body3d = true; this.whole = 1; this.snapshot = null; // the whole body, head to toe
+    this.autoSpin = false; this.yaw = 0;
   }
 
   /** A person from a picture, as a body of dots: the front from the picture, the back guessed from it (same outline, rounded). */
