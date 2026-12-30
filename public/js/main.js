@@ -12,7 +12,10 @@ import { Voice } from './voice.js';
 import { Assistant } from './assistant.js';
 import { state, set, prefs, savePrefs, on } from './state.js';
 import { get, post, getKey, setKey, ApiError, setLocalMode } from './api.js';
-import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash, restoreKeys } from './local.js';
+import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash, restoreKeys, setHoloContext, designHologram } from './local.js';
+import { HoloStage } from './holostage.js';
+import { builtIn, mergeSpecs } from './holo.js';
+import * as projects from './projects.js';
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
 import { initToday } from './today.js';
 import { wall } from './time.js';
@@ -84,8 +87,42 @@ window.addEventListener('bytestein:unauthorized', () => { if ($('pairing').hidde
 
 // ------------------------------------------------------------------ scene
 let sysFrames = 0, sysTime = 0; const startedAt = Date.now();
+// New design: BYTESTEIN starts as the sphere alone. The panels come out of it only when you ask (or say yes when it
+// offers), and fold back into it when you say "hide the panels".
+const spawn = { v: 0, target: 0, applied: -1, homes: new Map() };
+const STAY = new Set(['caption', 'nowplaying', 'travel']); // always there: what BYTESTEIN says, the song, the 360° bar
+const easeOutBack = (x) => { const c = 1.35; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+function spawnPanels(on) {
+  const t = on ? 1 : 0;
+  if (t === spawn.target) return false;
+  if (!on) captureHomes(); // panels you moved go back to where you put them next time
+  spawn.target = t;
+  return true;
+}
+function captureHomes() {
+  for (const [id, p] of Object.entries(panels)) if (!STAY.has(id)) spawn.homes.set(id, { pos: p.mesh.position.clone(), scale: p.mesh.scale.clone() });
+}
+const _sp = new THREE.Vector3();
+function applySpawn() {
+  const v = spawn.v, ids = Object.keys(panels).filter((id) => !STAY.has(id));
+  const from = sphere.group.position;
+  ids.forEach((id, i) => {
+    const p = panels[id], h = spawn.homes.get(id);
+    if (!h) return;
+    const delay = (i / ids.length) * 0.35; // one after another, like they're being pulled out of the sphere
+    const x = Math.max(0, Math.min(1, (v - delay) / (1 - 0.35)));
+    const e = x <= 0 ? 0 : x >= 1 ? 1 : easeOutBack(x);
+    p.mesh.position.lerpVectors(from, h.pos, Math.min(1, e));
+    p.mesh.scale.copy(h.scale).multiplyScalar(Math.max(0.001, e));
+    p.spawnFade = Math.min(1, x * 1.6);
+    p.setOpacity((p.baseOpacity ?? 1) * p.spawnFade);
+  });
+  const all = v >= 0.999;
+  globe.group.visible = all && !state.sleep && !state.travel;
+  headset.visible = all && !state.sleep && !state.travel;
+}
 let travelSphere;
-let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave;
+let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
 
@@ -242,6 +279,18 @@ function start() {
     askKeys: () => (state.xr.active ? assistant.caption('To type your keys, exit mixed reality: press the Meta button, then open Settings → Keys on the page.') : askKeys().then(() => windows.refresh())),
   });
   dash.add(windows.panel.mesh);
+  holo = new HoloStage(dash, {
+    onAction: (a, h) => assistant.holoAction(a, h),
+    pulse: (id) => { const c = controllers.find((x) => x.uuid === id); if (c) pulse(c, 0.5, 40); },
+  });
+  setHoloContext(() => {
+    const h = holo.active;
+    if (!h) return '';
+    const sel = h.selectedPart();
+    return `On display right now: a hologram of “${h.spec.name}” (${h.spec.parts.length} parts: ${[...new Set(h.spec.parts.map((p) => p.label))].slice(0, 14).join(', ')}).` +
+      (h.spec.facts?.length ? ` Notes: ${h.spec.facts.join(' ')}` : '') + (sel ? ` Mahdi is pointing at / has selected: “${sel.label}” — ${sel.info || ''}. “This” or “it” means this part.` : ' “It” means this hologram.') +
+      (h.spec.notes ? ` His own description of the idea: ${h.spec.notes.slice(0, 1500)}` : '');
+  });
   assistant = new Assistant({ voice, ui: {
     showCard: (c) => windows.showCard(c),
     travel: (cmd, place) => travel(cmd, place),
@@ -258,13 +307,28 @@ function start() {
     runAction: (a) => runAction(a),
     openExternal: (url) => openExternal(url),
     applyTheme: () => applyTheme(),
+    spawnPanels: (on) => spawnPanels(on),
+    panelsOut: () => spawn.target === 1,
+    holo: {
+      show: (spec, opts) => holo.show(spec, opts),
+      active: () => holo.active,
+      all: () => holo.items,
+      close: (h) => holo.close(h),
+      closeAll: () => holo.closeAll(),
+      save: (h) => holo.save(h),
+      replace: (h, spec) => holo.replaceSpec(h, spec),
+      builtIn: (name) => builtIn(name),
+      merge: (a, b) => mergeSpecs(a, b),
+      design: (o) => designHologram(o),
+      projects,
+    },
   } });
 
   layout();
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, projects, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -294,6 +358,7 @@ function start() {
   fromLink(1500);
   addEventListener('hashchange', () => fromLink(0));
   on('calendar', () => { if (windows.view === 'calendar') windows.refresh(); });
+  projects.onChange(() => { if (windows.view === 'projects') windows.refresh(); });
   window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); if (/Tap the play/.test(e.detail)) windows.open('music'); });
   on('xr', () => dirty('passthrough'));
   on('camera', () => dirty('passthrough'));
@@ -356,7 +421,14 @@ function layout() {
     if (p && Array.isArray(m)) { p.mesh.position.set(m[0], m[1], m[2]); p.mesh.rotation.set(0, m[3], 0); }
   }
   placeGlobe();
+  holo?.layout(R, xr, near);
+  panels.caption.mesh.userData.home = panels.caption.mesh.position.clone();
+  captureHomes();
+  sphereHome.pos.copy(sphere.group.position); sphereHome.scale = sphere.group.scale.x;
+  spawn.applied = -1;
 }
+const sphereHome = { pos: new THREE.Vector3(), scale: 1 };
+const holoOrb = () => holo?.orb();
 
 /** The globe sits in the location panel, clipped to its rectangle (also while that panel is being moved). */
 function placeGlobe() {
@@ -392,9 +464,9 @@ function applyTheme() {
   windows.refresh();
   // Sleep Mode: minimal dark interface, unnecessary panels dimmed
   const dimmed = { screen: 0.18, location: 0.18, messages: 0.18, nav: 0.3, passthrough: 0.3, mic: 0.55 };
-  Object.entries(panels).forEach(([id, p]) => p.setOpacity(state.sleep ? dimmed[id] ?? 1 : 1));
-  globe.group.visible = !state.sleep;
-  headset.visible = !state.sleep;
+  Object.entries(panels).forEach(([id, p]) => { p.baseOpacity = state.sleep ? dimmed[id] ?? 1 : 1; p.setOpacity(p.baseOpacity * (STAY.has(id) ? 1 : p.spawnFade ?? 0)); });
+  globe.group.visible = !state.sleep && spawn.v >= 0.999;
+  headset.visible = !state.sleep && spawn.v >= 0.999;
   panels.nowplaying.mesh.visible = !!state.music && !state.sleep;
   applyTravel();
   if (changed) console.info('theme', t);
@@ -408,11 +480,11 @@ function applyTravel() {
     if (id === 'travel') p.mesh.visible = t;
     else if (id === 'caption') continue;
     else if (id === 'nowplaying') p.mesh.visible = !!state.music && !state.sleep && !t;
-    else p.mesh.visible = !t;
+    else p.mesh.visible = !t && (p.spawnFade ?? 0) > 0.01; // panels still inside the sphere stay hidden
   }
   sphere.group.visible = !t;
-  globe.group.visible = !t && !state.sleep;
-  headset.visible = !t && !state.sleep;
+  globe.group.visible = !t && !state.sleep && spawn.v >= 0.999;
+  headset.visible = !t && !state.sleep && spawn.v >= 0.999;
 }
 
 /** The way you're facing, so a new place opens with its main view in front of you. */
@@ -622,17 +694,19 @@ Assistant.prototype.onUtterance = function (text, err) {
 // ------------------------------------------------------------------ input (mouse in 2D, controllers & hands in the headset)
 const pointer = new THREE.Vector2();
 let hoverTarget = null, desktopRay = false;
-let yaw = 0, pitch = 0, drag = null;
+let yaw = 0, pitch = 0, drag = null, mouseHolo = null, mouseDrag = null;
 
 function hitTest(ray) {
   raycaster.ray.copy(ray);
-  const meshes = [windows.panel.mesh, ...Object.values(panels).map((p) => p.mesh)].filter((m) => m.visible && m.material.opacity > 0.15);
+  const meshes = [windows.panel.mesh, ...holo.barMeshes(), ...Object.values(panels).map((p) => p.mesh)].filter((m) => m.visible && m.material.opacity > 0.15);
   const hits = raycaster.intersectObjects(meshes, false);
   for (const h of hits) {
     const p = h.object.userData.panel;
     const r = p.hit(h.uv);
-    if (r) return { panel: p, region: r.region, point: h.point, distance: h.distance };
+    if (r) return { panel: p, region: r.region, local: r.local, uv: h.uv, point: h.point, distance: h.distance };
   }
+  const hh = holo.hitTest(raycaster);
+  if (hh) return hh;
   const sh = raycaster.intersectObject(sphere.hitSphere, false)[0];
   if (sh) return { sphere: true, point: sh.point, distance: sh.distance };
   return null;
@@ -644,6 +718,7 @@ function applyHover(hit) {
   if (newPanel) newPanel.setHover(hit.region?.id || null);
   hoverTarget = newPanel;
   sphere.targets.hover = hit?.sphere ? 1 : 0;
+  holo.hover(hit?.holo ? hit : null);
 }
 
 /** One press per hand or controller, whichever way it came (trigger, pinch event, our own pinch check, fingertip). */
@@ -651,7 +726,27 @@ function press(c, hit) {
   const now = performance.now();
   if (now - (c.userData.lastPress || 0) < 350) return;
   c.userData.lastPress = now;
+  if (hit?.holo) { ensureAudio(); holo.grabStart(c.uuid, handPos(c, _hp), hit); c.userData.holoGrab = true; return; }
+  if (hit?.region?.onDrag) { c.userData.drag = { panel: hit.panel, region: hit.region }; hit.region.onDrag(hit.local || hit.panel.uvToLocal(hit.uv)); return; }
   activate(hit);
+}
+const _hp = new THREE.Vector3();
+/** The point your hand works from: between index finger and thumb, or the controller's tip. */
+function handPos(c, out) {
+  const tip = c.userData.hand?.joints?.['index-finger-tip'], th = c.userData.hand?.joints?.['thumb-tip'];
+  if (c.userData.source?.hand && tip && th) return out.setFromMatrixPosition(tip.matrixWorld).add(_v.setFromMatrixPosition(th.matrixWorld)).multiplyScalar(0.5);
+  return out.setFromMatrixPosition(c.matrixWorld);
+}
+/** Letting go (pinch opened, trigger released). */
+function releaseHand(c) {
+  c.userData.drag = null;
+  if (!c.userData.holoGrab) return;
+  c.userData.holoGrab = false;
+  holoResult(holo.grabEnd(c.uuid));
+}
+function holoResult(r) {
+  if (r?.tap) assistant.holoTap(r.tap.holo, r.tap.part);
+  if (r?.drop) assistant.holoDrop(r.drop.moving, r.drop.onto);
 }
 
 function activate(hit) {
@@ -669,6 +764,11 @@ function setupInput() {
     return raycaster.ray.clone();
   };
   el.addEventListener('pointermove', (e) => {
+    if (mouseHolo) { // turning a hologram with the mouse
+      const dx = e.clientX - mouseHolo.x; mouseHolo.moved += Math.abs(e.movementX || 0);
+      mouseHolo.h.setYaw(mouseHolo.yaw + dx * 0.012); return;
+    }
+    if (mouseDrag) { raycaster.ray.copy(toRay(e)); const dh = raycaster.intersectObject(mouseDrag.panel.mesh, false)[0]; if (dh) mouseDrag.region.onDrag(mouseDrag.panel.uvToLocal(dh.uv)); return; }
     if (drag) {
       yaw = drag.yaw - (e.clientX - drag.x) * 0.003;
       pitch = Math.max(-0.5, Math.min(0.5, drag.pitch - (e.clientY - drag.y) * 0.003));
@@ -681,10 +781,15 @@ function setupInput() {
   });
   el.addEventListener('pointerdown', (e) => {
     const hit = hitTest(toRay(e));
+    if (hit?.holo) { ensureAudio(); hit.holo.autoSpin = false; holo.active = hit.holo; mouseHolo = { h: hit.holo, part: hit.part, x: e.clientX, yaw: hit.holo.yaw, moved: 0 }; return; }
+    if (hit?.region?.onDrag) { mouseDrag = { panel: hit.panel, region: hit.region }; hit.region.onDrag(hit.local); return; }
     if (!hit || (!hit.region && !hit.sphere)) drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
     else activate(hit);
   });
-  addEventListener('pointerup', () => { drag = null; });
+  addEventListener('pointerup', () => {
+    drag = null; mouseDrag = null;
+    if (mouseHolo) { const m = mouseHolo; mouseHolo = null; if (m.moved < 4) holoResult({ tap: { holo: m.h, part: m.part } }); }
+  });
   el.addEventListener('wheel', (e) => { if (windows.view) windows.scrollBy(e.deltaY * 0.6); }, { passive: true });
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
@@ -716,6 +821,7 @@ async function setupXR() {
     scene.add(dot);
     c.userData = { line, dot, hit: null };
     c.addEventListener('selectstart', () => { if (!c.userData.grab) press(c, c.userData.hit); });
+    c.addEventListener('selectend', () => releaseHand(c));
     // Grip: squeeze while pointing at a panel to pick it up and move it; squeeze anywhere else to bring the dashboard in front of you.
     c.addEventListener('squeezestart', () => { c.userData.squeeze = { t: performance.now(), panel: c.userData.hit?.panel || null }; });
     c.addEventListener('squeezeend', () => {
@@ -951,6 +1057,12 @@ function frame(t, xrFrame) {
         faceViewer(g.panel.mesh);
         if (g.panel === panels.location) placeGlobe();
       }
+      if (c.userData.holoGrab) holo.grabMove(c.uuid, handPos(c, _hp));
+      if (c.userData.drag) { // sliding along the hologram bar
+        raycaster.ray.copy(ray);
+        const dh = raycaster.intersectObject(c.userData.drag.panel.mesh, false)[0];
+        if (dh) c.userData.drag.region.onDrag(c.userData.drag.panel.uvToLocal(dh.uv));
+      }
       c.userData.hit = hit;
       c.userData.line.visible = true;
       c.userData.line.scale.z = hit ? hit.distance : 3;
@@ -969,6 +1081,7 @@ function frame(t, xrFrame) {
           c.userData.pinchY = tip.getWorldPosition(_pinchV).y; c.userData.pinchScroll = hit?.panel === windows.panel ? 0 : null;
         } else if (c.userData.pinched && d > 0.03) {
           c.userData.pinched = false; c.userData.pinchHold = null;
+          releaseHand(c);
           if (c.userData.grab) grabEnd(c); // open your fingers: the panel stays where you put it
         }
         // pinch and drag up or down on a window to scroll it, like a phone
@@ -994,7 +1107,8 @@ function frame(t, xrFrame) {
     if (xrFrame) readScene(xrFrame);
   }
 
-  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.pinched || c.userData.touching), controllers.some((c) => c.userData.grab || c.userData.touching));
+  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.pinched || c.userData.touching) || holo.grabbing(), controllers.some((c) => c.userData.grab || c.userData.touching || c.userData.holoGrab || c.userData.drag));
+  holo.update(dt, time);
 
   // headset float
   if (headset.userData.base) {
@@ -1003,8 +1117,34 @@ function frame(t, xrFrame) {
     headset.rotation.z = Math.sin(time * 0.6) * 0.02; // gentle sway
   }
 
+  // panels out of / back into the sphere
+  if (spawn.v !== spawn.target) {
+    const sp = spawn.target > spawn.v ? 0.85 : 1.4; // out gently, back quickly
+    spawn.v = spawn.target > spawn.v ? Math.min(1, spawn.v + dt * sp) : Math.max(0, spawn.v - dt * sp);
+  }
+  if (spawn.applied !== spawn.v) { spawn.applied = spawn.v; applySpawn(); }
+  // the sphere alone is bigger and centred, as in the picture; with the panels out it takes its place among them
+  {
+    const k = 1 - Math.exp(-dt * 3), alone = 1 - spawn.v, orb = holoOrb();
+    const want = orb ? orb.scale : sphereHome.scale * (1 + 0.55 * alone);
+    sphere.group.scale.setScalar(sphere.group.scale.x + (want - sphere.group.scale.x) * k);
+    _sp.copy(orb ? orb.pos : sphereHome.pos);
+    if (!orb) _sp.y += 0.04 * alone * prefs.uiDistance;
+    sphere.group.position.lerp(_sp, k);
+    sphere.targets.wave = 1 - 0.65 * spawn.v;
+    // the dots grow and shrink with the sphere (the small one in the corner stays crisp)
+    sphere.uniforms.uSize.value = 0.015 * Math.pow(Math.max(0.2, sphere.group.scale.x / Math.max(1e-6, sphereHome.scale)), 0.85);
+    // what BYTESTEIN says moves above a hologram so it never covers it
+    const cap = panels.caption.mesh;
+    if (!cap.userData.home) cap.userData.home = cap.position.clone();
+    const capAt = (cy) => (state.xr.active ? placementXR : placement)(630, cy, panels.caption.R, prefs.uiScale * (state.xr.active ? 0.8 : 1)).position;
+    // above a hologram; under the big sphere when it is alone; in its place among the panels
+    const capTo = holo.open ? capAt(92) : spawn.v < 0.5 ? capAt(575) : cap.userData.home;
+    cap.position.lerp(capTo, k);
+  }
+
   // window open: sphere recedes
-  const op = windows.view ? 0.25 : 1;
+  const op = windows.view && spawn.v > 0.5 ? 0.25 : 1;
   sphere.uniforms.uOpacity.value += (op - sphere.uniforms.uOpacity.value) * 0.1;
 
   const level = state.assistant === 'speaking' ? voice.speakLevel() : state.mic.level;

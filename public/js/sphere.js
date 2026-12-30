@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 const VERT = /* glsl */ `
-uniform float uTime, uLevel, uListen, uThink, uSpeak, uSleep, uHover, uGaze, uPixel, uSize;
+uniform float uTime, uLevel, uListen, uThink, uSpeak, uSleep, uHover, uGaze, uPixel, uSize, uWave;
 uniform vec4 uHand0, uHand1, uPoint;
 uniform vec3 uView;
 attribute vec4 aRand;
@@ -46,6 +46,9 @@ void main(){
   r += uSpeak * (0.015 + uLevel * 0.16);
   r += uSpeak * uLevel * 0.13 * snoise(p * 2.4 + vec3(0.0, t * 2.6, t * 1.4));
   r += uSpeak * uLevel * 0.07 * sin(p.y * 9.0 - t * 8.0);
+  // the waves of the picture: soft folds that roll over the surface, and fine ripples that run along them
+  float fold = snoise(p * 1.25 + vec3(t * 0.18, t * 0.11, 0.0));
+  r += uWave * (0.05 * fold + 0.02 * sin(p.y * 13.0 + fold * 4.0 + t * 0.9) + 0.012 * snoise(p * 5.0 + t * 0.6));
   // sleep: contract
   r *= 1.0 - 0.12 * uSleep;
   p *= r * (aKind > 1.5 ? 0.55 + 0.4 * aRand.w : 1.0);
@@ -65,7 +68,7 @@ void main(){
   float facing = dot(normalize(position), normalize(uView));
   vFacing = facing;
   float tw = 0.86 + 0.14 * sin(t * (1.0 + aRand.y * 2.0) + aRand.z * 6.2831);
-  float energy = 0.55 + 0.25 * uListen + 0.6 * uSpeak * uLevel + 0.25 * uThink + 0.25 * uHover + 0.2 * uGaze;
+  float energy = 0.55 + 0.22 * uWave + 0.25 * uListen + 0.6 * uSpeak * uLevel + 0.25 * uThink + 0.25 * uHover + 0.2 * uGaze;
   vAlpha = tw * energy * (0.16 + 0.84 * smoothstep(-0.35, 0.75, facing)) * (1.0 - 0.6 * uSleep) * (aKind > 1.5 ? 0.45 : 1.0);
   float size = uSize * (0.85 + aRand.x * 0.3) * (aKind > 1.5 ? 0.7 : 1.0);
   gl_PointSize = size * uPixel / -mv.z;
@@ -90,7 +93,7 @@ void main(){
 const _inv = new THREE.Matrix4(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 
 export class ParticleSphere {
-  constructor({ count = 3400 } = {}) {
+  constructor({ count = 5200 } = {}) {
     const pos = new Float32Array(count * 3), rnd = new Float32Array(count * 4), kind = new Float32Array(count);
     const surface = Math.floor(count * 0.93), rings = 0; // an even dot grid over the surface, like the reference
     const golden = Math.PI * (3 - Math.sqrt(5));
@@ -121,7 +124,7 @@ export class ParticleSphere {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
     this.uniforms = {
       uTime: { value: 0 }, uLevel: { value: 0 }, uListen: { value: 0 }, uThink: { value: 0 }, uSpeak: { value: 0 }, uSleep: { value: 0 },
-      uHover: { value: 0 }, uGaze: { value: 0 }, uPixel: { value: 1 }, uSize: { value: 0.017 },
+      uHover: { value: 0 }, uGaze: { value: 0 }, uPixel: { value: 1 }, uSize: { value: 0.015 }, uWave: { value: 1 },
       uHand0: { value: new THREE.Vector4() }, uHand1: { value: new THREE.Vector4() }, uPoint: { value: new THREE.Vector4() },
       uView: { value: new THREE.Vector3(0, 0, 1) },
       uColor: { value: new THREE.Color('#cfd6e0') }, uCore: { value: new THREE.Color('#ffffff') }, uLight: { value: 0 }, uOpacity: { value: 1 },
@@ -153,7 +156,7 @@ export class ParticleSphere {
     this.backing.renderOrder = 0;
     this.backing.visible = false;
     this.group.add(this.backing);
-    this.targets = { listen: 0, think: 0, speak: 0, sleep: 0, hover: 0, gaze: 0 };
+    this.targets = { listen: 0, think: 0, speak: 0, sleep: 0, hover: 0, gaze: 0, wave: 1 };
     this.spin = 0;
     this.hitSphere = new THREE.Mesh(new THREE.SphereGeometry(1.05, 16, 12), new THREE.MeshBasicMaterial({ visible: false }));
     this.hitSphere.userData.sphere = true;
@@ -191,6 +194,7 @@ export class ParticleSphere {
     U.uSleep.value += (T.sleep - U.uSleep.value) * k * 0.5;
     U.uHover.value += (T.hover - U.uHover.value) * k;
     U.uGaze.value += (T.gaze - U.uGaze.value) * k;
+    U.uWave.value += (T.wave - U.uWave.value) * k * 0.5;
     U.uLevel.value += (level - U.uLevel.value) * (1 - Math.exp(-dt * 18));
     U.uTime.value = time;
     // rotation speed follows activity

@@ -22,6 +22,7 @@ const RE = {
   night: new RegExp(`good\\s*night[\\s,]*${GW}\\b|${W}[\\s,]*good\\s*night`, 'i'),
   yes: /^\s*(yes|yeah|yep|confirm(ed)?|do it|go ahead|send it|delete it|proceed|approved?|please do|affirmative)\b/i,
   no: /^\s*(no|nope|cancel|don'?t|stop|abort|never ?mind|negative)\b/i,
+  sure: /^\s*(sure|ok(ay)?|please|go on|alright|all right|bring them|show (me|them)|of course|yes please)\b/i,
   look: /(what('?s| is) (in front of|around) me|what am i looking at|describe (this|the) room|what object|identify (this|that|the) |what('?s| is) written|read (that|this|the) (screen|sign|text|label)|what do you see)/i,
   stop: /^\s*(stop|be quiet|shut up|silence|enough)\s*[.!]?\s*$/i,
 };
@@ -65,6 +66,13 @@ export class Assistant {
     }
     if (RE.morning.test(text)) return this.goodMorning(text);
     if (RE.night.test(text)) return this.goodnight();
+    // BYTESTEIN offered something (the panels after waking up): a plain yes or no answers it
+    if (this.offer && Date.now() < this.offer.until && (RE.yes.test(text) || RE.sure.test(text) || RE.no.test(text))) {
+      const o = this.offer; this.offer = null;
+      this.caption(text, 'user');
+      if (RE.no.test(text)) { const m = `Very well, ${this.title}. Just ask when you need them.`; this.caption(m); await this.voice.speak(m); return; }
+      return o.run();
+    }
 
     // While music plays, the microphone also hears the song: then only what starts or ends with "Byte" is for BYTESTEIN
     // (unless voice lock is on: it already ignores voices that aren't yours, singers included).
@@ -79,6 +87,8 @@ export class Assistant {
       return;
     }
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
+    if (await this.panelsCommand(command)) return; // "spawn the panels" / "hide the panels"
+    if (await this.holoCommand?.(command)) return; // holograms and ideas
     if (await this.slidesCommand(command)) return; // editing a presentation: "next slide", "add a point …"
     if (await this.timerCommand(command)) return; // "set a timer for 10 minutes"
     if (await this.travelCommand(command)) return; // "take me to Paris": a real 360° view all around you
@@ -184,6 +194,194 @@ export class Assistant {
     const list = timers.all();
     await say(list.length ? list.map((x) => `${timers.spoken((x.end - Date.now()) / 1000)} left${x.label ? ` on ${x.label}` : ''}`).join(', and ') + '.' : `There's no timer running, ${this.title}.`);
     return true;
+  }
+
+  /** "Spawn the panels", "show my dashboard" / "hide the panels", "only the sphere". They never come out by themselves. */
+  async panelsCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?,]/g, '').trim();
+    const what = '(?:the |my |all (?:the |my )?)?(?:panels?|dashboard|interface|widgets?|everything|screens?|hud|windows)';
+    const out = new RegExp(`^(?:please )?(?:spawn|show(?: me)?|bring (?:up|out|back)|open|deploy|summon|give me|put up|turn on|activate)\\s+${what}(?: again| back| out| up)?(?: please)?$`).test(c) || /^(?:spawn|summon) (?:them|it)$/.test(c);
+    const back = new RegExp(`^(?:please )?(?:hide|close|clear|remove|put away|retract|collapse|dismiss|turn off|minimi[sz]e)\\s+${what}(?: please)?$`).test(c) || /^(?:clear (?:my |the )?view|just (?:the|you|the sphere)|only (?:the )?sphere|sphere only)$/.test(c);
+    if (!out && !back) return false;
+    this.caption(command, 'user');
+    const changed = this.ui.spawnPanels(out);
+    const m = out ? (changed ? `Right away, ${this.title}.` : `They're already up, ${this.title}.`) : (changed ? `Done, ${this.title}.` : `They're already put away, ${this.title}.`);
+    this.caption(m); await this.voice.speak(m);
+    return true;
+  }
+
+  // ------------------------------------------------------------ holograms
+  /** "Give me a holographic view of Burj Khalifa", "I have an idea…", "make it taller", "save it", "show my projects"… */
+  async holoCommand(command) {
+    const H = this.ui.holo;
+    if (!H) return false;
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:please|can you|could you|would you)\s+/, '').trim();
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    // describing an idea: everything you say is part of it until "build it" (or you pause for a while)
+    if (this.idea) {
+      if (/^(?:cancel|never ?mind|forget (?:it|about it))\b/.test(c)) { clearTimeout(this.idea.timer); this.idea = null; this.status(''); await say(`Of course, ${this.title}. Forgotten.`); return true; }
+      if (/^(?:that'?s it|that is it|that'?s all|that'?s everything|done|i'?m done|i'?m finished|build it|make it|create it|show (?:it to )?me|go ahead|let'?s see(?: it)?|project it)$/.test(c)) return this.buildIdea();
+      this.caption(command, 'user');
+      this.idea.text.push(command);
+      this.status('TELL ME MORE · SAY “BUILD IT” WHEN YOU’RE DONE');
+      clearTimeout(this.idea.timer); this.idea.timer = setTimeout(() => this.buildIdea(), 12000);
+      return true;
+    }
+    let m = c.match(/^(?:so |ok |okay |byte )?(?:i have|i'?ve got|i got|got|here'?s) an? (?:new |little |big |cool )?idea\b[\s,.:-]*(.*)$/);
+    if (m) {
+      this.caption(command, 'user');
+      this.idea = { text: m[1] ? [m[1]] : [], timer: null };
+      if (m[1]) this.idea.timer = setTimeout(() => this.buildIdea(), 12000);
+      this.status('I’M LISTENING · SAY “BUILD IT” WHEN YOU’RE DONE');
+      await say(`I'm listening, ${this.title}. Tell me everything, and say “build it” when you're done.`);
+      return true;
+    }
+    m = c.match(/holo(?:gram|graphic)(?:al)?(?:\s+(?:view|model|version|representation|projection|image|copy))?\s+of\s+(?:the\s+|a\s+|an\s+)?(.+)$/)
+      || c.match(/^(?:show|give|make|build|project|display)\s+(?:me\s+)?(?:the\s+|a\s+|an\s+)?(.+?)\s+(?:as|in)\s+(?:a\s+)?holo(?:gram|graphic)/);
+    if (m) { this.caption(command, 'user'); await this.showHologram(m[1]); return true; }
+    if (/^(?:show|open|list|what are)\s+(?:me\s+)?(?:all\s+)?my\s+(?:old\s+|saved\s+|previous\s+)?(?:projects|ideas|holograms)$/.test(c) || /^(?:my )?projects$/.test(c)) {
+      this.caption(command, 'user'); this.ui.openWindow('projects'); await say(`Here are your projects, ${this.title}.`); return true;
+    }
+    m = c.match(/^(?:open|load|show(?: me)?|bring (?:up|back)|continue(?: with)?|resume|go back to)\s+(?:my\s+|the\s+)?(.+?)\s+(?:project|idea|hologram)$/);
+    if (m && !/^(?:old|saved|previous)$/.test(m[1])) {
+      const pr = H.projects.find(m[1]);
+      if (pr) { this.caption(command, 'user'); await this.openProject(pr); return true; }
+    }
+    const h = H.active();
+    if (!h) return false;
+    // ---- with a hologram up
+    if (/^(?:close|hide|remove|dismiss|clear|turn off|get rid of)\s+(?:all\s+)?(?:the\s+|this\s+|that\s+|my\s+)?(?:holograms?|models?|projections?)$/.test(c) || /^close (?:it|them)$/.test(c)) {
+      this.caption(command, 'user'); if (/all|holograms|models|them/.test(c)) H.closeAll(); else H.close(h); await say(`Done, ${this.title}.`); return true;
+    }
+    m = c.match(/^(?:save(?: it| this| that| the (?:project|hologram|idea|design))?(?: as| under the name)? ?(.*)|(?:call|name|rename) (?:it|this)(?: to)? (.+))$/);
+    if (m && (/^save/.test(c) || m[2])) {
+      this.caption(command, 'user');
+      const name = (m[1] || m[2] || '').trim();
+      if (name) h.spec.name = name.replace(/\b\w/g, (x) => x.toUpperCase()).slice(0, 40);
+      H.save(h); h.bar.dirty = true;
+      await say(`Saved in your projects as ${h.spec.name}, ${this.title}.`); return true;
+    }
+    if (/^(?:spin|rotate|turn) (?:it|this|the hologram|the model)(?: around| slowly)?$|^(?:start|keep) (?:spinning|rotating)$/.test(c)) { h.autoSpin = true; await say('Rotating.'); return true; }
+    if (/^stop (?:spinning|rotating|turning)(?: it)?$|^(?:hold|freeze) (?:it|still)$/.test(c)) { h.autoSpin = false; await say('Holding it still.'); return true; }
+    if (/^(?:make (?:it|the hologram|the model) )?(?:bigger|larger)$|^zoom in$|^enlarge(?: it)?$|^scale (?:it )?up$/.test(c)) { h.zoom(1.3); return true; }
+    if (/^(?:make (?:it|the hologram|the model) )?smaller$|^zoom out$|^shrink it$|^scale (?:it )?down$/.test(c)) { h.zoom(1 / 1.3); return true; }
+    if (/^(?:explode it|take it apart|separate (?:the )?parts|show (?:me )?(?:the )?(?:layers|parts|inside)|open it up|exploded view)$/.test(c)) { h.explode(1); await say('Here are its parts.'); return true; }
+    if (/^(?:put it (?:back )?together|assemble it|close it up|back together|collapse it)$/.test(c)) { h.explode(0); return true; }
+    if (/^reset(?: it| the view| the hologram)?$/.test(c)) { h.explode(0); h.size = 1; h.setYaw(0.6); h.autoSpin = true; return true; }
+    if (/^(?:combine|merge|join|put together) (?:them|these|both|the (?:two )?holograms|the two)/.test(c) && H.all().length > 1) {
+      const all = H.all(); this.caption(command, 'user'); await this.combine(all[all.length - 2], all[all.length - 1]); return true;
+    }
+    if (/^(?:tell me about (?:it|this hologram|the hologram)|info|information|give me (?:the )?(?:info|facts))$/.test(c) && !h.selectedPart()) { this.caption(command, 'user'); await this.holoInfo(h); return true; }
+    m = c.match(/^(?:select|highlight|point (?:at|to)|show me) (?:the )?(.+)$/);
+    if (m) {
+      const part = h.spec.parts.find((p) => (p.label || '').toLowerCase() === m[1]) || h.spec.parts.find((p) => (p.label || '').toLowerCase().includes(m[1]) || m[1].includes((p.label || '').toLowerCase()));
+      if (part) { this.caption(command, 'user'); await this.holoTap(h, part, true); return true; }
+    }
+    // changing it ("add a pool on the roof", "make this part taller", "paint the roof gold"): the AI redraws it
+    if (/^(?:add|remove|delete|change|replace|move|paint|colou?r|extend|raise|lower|widen|stretch|attach|double|swap|put|give it|turn (?:it|this|the)|make (?:it|this|that|the)\b)/.test(c) && !/^make (?:me|a|an)\b/.test(c)) {
+      this.caption(command, 'user'); await this.editHologram(h, command); return true;
+    }
+    return false;
+  }
+
+  async showHologram(what) {
+    const H = this.ui.holo, say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    const spec = H.builtIn(what);
+    if (spec) {
+      H.show(spec);
+      await say(`Here is the ${spec.name}, ${this.title}. Slide the bar to turn it, pinch a part to select it, or ask me anything about it.`);
+      return;
+    }
+    set({ assistant: 'thinking' }); this.status('BUILDING THE HOLOGRAM');
+    try {
+      const s2 = await H.design({ request: `${what} (a real thing or place: get its shape and proportions right)` });
+      s2.kind = 'landmark';
+      H.show(s2);
+      await say(s2.say || `Here is ${s2.name}, ${this.title}.`);
+    } catch (e) { await say(e.message); } finally { this.status(''); if (state.assistant === 'thinking') set({ assistant: 'listening' }); }
+  }
+
+  async buildIdea() {
+    const idea = this.idea; if (!idea) return true;
+    clearTimeout(idea.timer); this.idea = null;
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    const text = idea.text.join(' ').trim();
+    if (!text) { this.status(''); await say(`I didn't catch the idea, ${this.title}. Say “I have an idea” and tell me again.`); return true; }
+    const H = this.ui.holo;
+    set({ assistant: 'thinking' }); this.status('TURNING YOUR IDEA INTO A HOLOGRAM');
+    try {
+      const spec = await H.design({ request: `An idea Mahdi described in his own words: “${text}”. Turn it into a clear, good-looking 3D model of what he means.` });
+      spec.kind = 'idea'; spec.notes = text;
+      const h = H.show(spec);
+      H.save(h); // ideas are kept straight away
+      await say(`${spec.say || `Here is your idea, ${this.title}.`} It's saved in your projects.`);
+    } catch (e) { await say(e.message); } finally { this.status(''); if (state.assistant === 'thinking') set({ assistant: 'listening' }); }
+    return true;
+  }
+
+  async editHologram(h, command) {
+    const H = this.ui.holo, say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    set({ assistant: 'thinking' }); this.status('UPDATING THE HOLOGRAM');
+    try {
+      const spec = await H.design({ request: command, current: h.spec, selected: h.selectedPart() });
+      spec.kind = h.spec.kind; spec.notes = [h.spec.notes, `• ${command}`].filter(Boolean).join('\n');
+      if (h.spec.name !== spec.name && h.spec.kind === 'landmark') spec.name = h.spec.name;
+      H.replace(h, spec);
+      if (h.saved || h.spec.kind === 'idea') H.save(h);
+      await say(spec.say || `Done, ${this.title}.`);
+    } catch (e) { await say(e.message); } finally { this.status(''); if (state.assistant === 'thinking') set({ assistant: 'listening' }); }
+  }
+
+  async openProject(p) {
+    const H = this.ui.holo;
+    const h = H.show(JSON.parse(JSON.stringify(p)), { saved: true });
+    const m = `Here is ${p.name}, ${this.title}.`; this.caption(m); await this.voice.speak(m);
+    return h;
+  }
+
+  async holoInfo(h) {
+    const facts = h.spec.facts || [];
+    if (!facts.length) return this.send(`Tell me briefly about the hologram on display (${h.spec.name}).`);
+    const m = facts.slice(0, 3).join(' ') + ` Ask me anything about it, ${this.title}.`;
+    this.caption(m); await this.voice.speak(m);
+  }
+
+  holoAction(a, h) {
+    const H = this.ui.holo;
+    if (a === 'info') return this.holoInfo(h);
+    if (a === 'close') return H.close(h);
+    if (a === 'save') { H.save(h); const m = `Saved in your projects as ${h.spec.name}, ${this.title}.`; this.caption(m); return this.voice.speak(m); }
+  }
+
+  /** You pinched (or clicked) a part: it is selected, and BYTESTEIN names it. "What is this?" then means that part. */
+  async holoTap(h, part, speak = true) {
+    const sel = h.select(part.id);
+    if (!sel) { this.caption('Selection cleared.'); return; }
+    this.caption(`${sel.label}${sel.info ? ' — ' + sel.info : ''}`);
+    if (speak) await this.voice.speak(`${sel.label}.`);
+  }
+
+  /** You carried one hologram onto another: BYTESTEIN offers to combine them into one project. */
+  async holoDrop(a, b) {
+    const q = `Shall I combine ${b.spec.name} and ${a.spec.name} into one project, ${this.title}?`;
+    this.caption(q);
+    this.offer = { until: Date.now() + 20000, run: () => this.combine(b, a) };
+    await this.voice.speak(q);
+  }
+
+  async combine(a, b) {
+    const H = this.ui.holo;
+    const spec = H.merge(a.spec, b.spec);
+    H.close(a); H.close(b);
+    const h = H.show(spec); H.save(h);
+    const m = `Combined into ${spec.name}, and saved in your projects, ${this.title}.`;
+    this.caption(m); await this.voice.speak(m);
+  }
+
+  /** After waking up BYTESTEIN asks before it shows anything: the panels only come out with your yes. */
+  offerPanels() {
+    if (this.ui.panelsOut()) return;
+    this.offer = { until: Date.now() + 20000, run: async () => { this.ui.spawnPanels(true); const m = `Here you are, ${this.title}.`; this.caption(m); await this.voice.speak(m); } };
   }
 
   async lockCommand(command) {
@@ -525,13 +723,14 @@ export class Assistant {
     if (state.sleep) this.wake(false);
     const greet = `Good morning, ${this.title}.`;
     this.caption(greet);
-    if (!prefs.voiceOnly) this.ui.openWindow('briefing', { loading: true });
+    const show = !prefs.voiceOnly && this.ui.panelsOut(); // nothing appears unless your panels are out
+    if (show) this.ui.openWindow('briefing', { loading: true });
     const speaking = this.voice.speak(greet);
     set({ assistant: 'thinking' });
     this.status('PREPARING YOUR BRIEFING');
     try {
       const [r] = await Promise.all([post('/api/briefing', { device: deviceContext() }), speaking]);
-      if (!prefs.voiceOnly) this.ui.openWindow('briefing', { data: r.data });
+      if (show) this.ui.openWindow('briefing', { data: r.data });
       await this.handle({ ...r, cards: [] });
       const open = todos.list().filter((t) => !t.done); // today's to-do list, kept on this headset
       if (open.length) {
@@ -539,6 +738,7 @@ export class Assistant {
         this.caption(line);
         await this.voice.speak(line);
       }
+      if (!this.ui.panelsOut()) { const q = `Shall I bring up your panels, ${this.title}?`; this.caption(q); await this.voice.speak(q); this.offerPanels(); }
     } catch (e) {
       set({ assistant: 'listening' });
       const msg = e.status === 401 ? 'The headset is not paired with the server.' : `I couldn't prepare the briefing: ${e.message}`;
