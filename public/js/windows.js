@@ -6,6 +6,7 @@ import { state, set, prefs, savePrefs } from './state.js';
 import { get, post, del, openFile, isLocal } from './api.js';
 import { deviceInfo, initLocation, initCamera } from './device.js';
 import { zone } from './time.js';
+import * as calls from './calls.js';
 import { WeatherScene } from './weatherfx.js';
 import { MapView } from './mapview.js';
 import { SlideEditor, THEME_LOOK } from './slideedit.js';
@@ -627,7 +628,7 @@ export class Windows {
 
   // ------------------------------------------------------------ Settings
   v_settings(ctx, T, p) {
-    const tabs = [...(state.local ? [['keys', 'Keys']] : []), ['appearance', 'Look'], ['voice', 'Voice'], ['integrations', 'Accounts'], ['privacy', 'Privacy'], ['display', 'Display'], ['device', 'Device']];
+    const tabs = [...(state.local ? [['keys', 'Keys']] : []), ['appearance', 'Look'], ['voice', 'Voice'], ['integrations', 'Accounts'], ['calls', 'Calls'], ['privacy', 'Privacy'], ['display', 'Display'], ['device', 'Device']];
     const tab = this.params.tab || (state.local && !localKeys().gemini ? 'keys' : 'appearance');
     const tw = (p.w - 48) / tabs.length;
     tabs.forEach(([id, label], i) => pillButton(ctx, T, p, 'tab' + id, 24 + i * tw, 4, tw - 6, 30, label, () => { this.params = { tab: id }; this.load('settings', this.params); this.scroll = 0; this.refresh(); }, { active: tab === id, size: 12 }));
@@ -702,6 +703,23 @@ export class Windows {
         y += 52;
       }
       y = this.para(ctx, T, p, 'Connecting opens the provider’s sign-in page in Quest Browser. Tokens are stored encrypted on your server only; Disconnect deletes them.', y + 4, { size: 12 });
+    } else if (tab === 'calls') {
+      const c = calls.config(), on = calls.ready();
+      kv('Phone call reminders', on ? `On · ringing ${c.to}` : c?.gh ? 'Off' : 'Not set up');
+      if (on) {
+        const n = calls.upcoming().length;
+        kv('Calls to come', n ? `${n} (an hour before each plan)` : 'none: add plans to your calendar');
+        kv('Last sent to GitHub', c.synced ? new Date(c.synced).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: zone() }) : 'not yet');
+        if (c.error) y = this.para(ctx, T, p, '⚠ ' + c.error, y + 2, { size: 12, color: T.warn });
+        pillButton(ctx, T, p, 'ctest', 24, y + 4, 150, 32, 'Test call', () => this.h.assistant.callCommand('test call'), { size: 12, active: true });
+        pillButton(ctx, T, p, 'cset', 184, y + 4, 150, 32, 'Change details', () => this.h.setupCalls(), { size: 12 });
+        pillButton(ctx, T, p, 'coff', 344, y + 4, 110, 32, 'Turn off', () => this.h.confirmLocal('Stop the phone call reminders?', async () => { await calls.turnOff(); this.refresh(); }), { size: 12, danger: true });
+        y += 50;
+      } else {
+        pillButton(ctx, T, p, 'cset', 24, y + 4, 220, 34, c?.gh ? 'Turn on / change details' : 'Set up phone calls', () => this.h.setupCalls(), { size: 12.5, active: true });
+        y += 52;
+      }
+      y = this.para(ctx, T, p, 'BYTESTEIN rings your phone an hour before each plan in your calendar, even when the headset is off. The calls are made by your own Twilio account, from a small job in your GitHub repository that checks every 10 minutes. Your plans are sent to GitHub encrypted, as a secret only that job can read; they are never put on the website. You need: your phone number, your Twilio Account SID, Auth Token and Twilio number, and a GitHub token for this repository (Secrets and Actions: read and write). Set it up in the normal browser view, where you can type and paste.', y + 4, { size: 12 });
     } else if (tab === 'privacy') {
       opt('loc', 'Location', [[true, 'On'], [false, 'Off']], prefs.locationEnabled, (v) => { savePrefs({ locationEnabled: v }); initLocation(); });
       opt('cam', 'Camera for environment AI', [[true, 'On'], [false, 'Off']], prefs.cameraAI, (v) => { savePrefs({ cameraAI: v }); initCamera(); });

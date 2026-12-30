@@ -1,0 +1,47 @@
+# BYTESTEIN phone call reminders: rings your phone an hour before each plan, through your Twilio account.
+# The plans come from the headset, as the encrypted secret CALL_REMINDERS; they are never written to the repository.
+name: Phone call reminders
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Ring now, to test'
+        default: 'no'
+permissions:
+  contents: read
+concurrency:
+  group: calls
+  cancel-in-progress: false
+jobs:
+  call:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Remember which calls were made
+        uses: actions/cache/restore@v4
+        with:
+          path: .calls-made
+          key: calls-made-${{ github.run_id }}
+          restore-keys: calls-made-
+      - name: Ring
+        id: ring
+        env:
+          CALL_REMINDERS: ${{ secrets.CALL_REMINDERS }}
+          TWILIO_SID: ${{ secrets.TWILIO_SID }}
+          TWILIO_TOKEN: ${{ secrets.TWILIO_TOKEN }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          MY_PHONE: ${{ secrets.MY_PHONE }}
+          TEST: ${{ github.event.inputs.test }}
+          HELLO_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/audio/call-hello.mp3
+        run: node .github/scripts/calls.mjs
+      - name: Save which calls were made
+        if: steps.ring.outputs.changed == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: .calls-made
+          key: calls-made-${{ github.run_id }}
