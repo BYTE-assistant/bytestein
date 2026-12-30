@@ -142,7 +142,7 @@ export class Windows {
   draw(ctx, T, p) {
     const v = this.view;
     if (!v) return;
-    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', timers: 'Timers', projects: 'My projects', map: 'Map', places: 'Places in 360°', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
+    const titles = { launch: this.params.app?.title || 'Open app', apps: 'Apps', browser: 'Browser', files: 'Files', settings: 'Settings', messages: 'Messages', todos: 'To-do today', music: 'Music', weather: 'Weather', calendar: 'Calendar', timers: 'Timers', projects: 'My projects', gallery: this.params.title || 'Pictures', map: 'Map', places: 'Places in 360°', slides: 'Edit presentation', voicesetup: 'Set up my voice', card: this.params.card?.title || 'BYTESTEIN',
       confirm: 'Please confirm', briefing: 'Good Morning', filepreview: this.params.path?.split('/').pop() || 'File', memory: 'Memory', transcript: 'Conversation', reminders: 'Reminders' };
     // header
     if (this.stack.length) {
@@ -397,12 +397,52 @@ export class Windows {
     if (!all.length) return this.para(ctx, T, p, 'No projects yet. Say “I have an idea” and describe it, or “give me a holographic view of the Burj Khalifa”, then “save it”.', y + 8);
     const when = (t) => { const d = new Date(t); return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
     all.forEach((pr) => {
-      y = this.row(ctx, T, p, 'pj-' + pr.id, y, { iconName: pr.kind === 'idea' ? 'lightbulb' : 'box', title: pr.name, subtitle: `${pr.kind === 'idea' ? 'Idea' : 'Hologram'} · ${pr.parts.length} parts · ${when(pr.updated)}`, h: 50,
+      y = this.row(ctx, T, p, 'pj-' + pr.id, y, { iconName: pr.kind === 'idea' ? 'lightbulb' : pr.kind === 'photo' ? 'image' : pr.kind === 'globe' ? 'globe' : 'box', title: pr.name, subtitle: `${pr.kind === 'idea' ? 'Idea' : pr.kind === 'photo' ? 'Photo hologram' : 'Hologram'} · ${pr.kind === 'photo' || pr.kind === 'globe' ? '' : pr.parts.length + ' parts · '}${when(pr.updated)}`, h: 50,
         onClick: () => this.h.assistant.openProject(projects.get(pr.id)) });
       const dh = p.region('pjd-' + pr.id, p.w - 58, y - 46, 32, 32, () => this.h.confirmLocal(`Delete the project “${pr.name}”?`, () => { projects.remove(pr.id); this.refresh(); }));
       icon(ctx, 'trash-2', p.w - 52, y - 39, 20, dh ? T.bad : T.textFaint, 1.7);
     });
     return this.para(ctx, T, p, 'Tap one to bring it back as a hologram. By voice: “open my garden idea”, “show my projects”.', y + 6, { size: 11.5, color: T.textFaint });
+  }
+
+  // ------------------------------------------------------------ Pictures ("who is…", "what's in front of me")
+  v_gallery(ctx, T, p) {
+    const imgs = this.params.images || [];
+    this._gal ||= new Map();
+    const get = (url) => {
+      let im = this._gal.get(url);
+      if (!im) { im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => this.refresh(); im.onerror = () => { im.failed = true; this.refresh(); }; im.src = url; this._gal.set(url, im); }
+      return im;
+    };
+    const fit = (im, x, y, w, h, cover) => {
+      if (!im.complete || !im.naturalWidth) { roundRectPath(ctx, x, y, w, h, 12); ctx.fillStyle = T.inputBg || 'rgba(255,255,255,0.08)'; ctx.fill(); text(ctx, im.failed ? 'Unavailable' : 'Loading…', x + w / 2, y + h / 2 + 4, { size: 11, color: T.textFaint, align: 'center' }); return; }
+      const sc = (cover ? Math.max : Math.min)(w / im.naturalWidth, h / im.naturalHeight), iw = im.naturalWidth * sc, ih = im.naturalHeight * sc;
+      ctx.save(); roundRectPath(ctx, x, y, w, h, 12); ctx.clip(); ctx.drawImage(im, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih); ctx.restore();
+    };
+    let y = 6;
+    const sel = Math.min(this.params.sel || 0, Math.max(0, imgs.length - 1));
+    if (!imgs.length) return this.para(ctx, T, p, 'No pictures.', y + 8);
+    // the chosen picture, big
+    const bigH = imgs.length > 1 ? 210 : 300;
+    fit(get(imgs[sel].url), 24, y, p.w - 48, bigH, false);
+    y += bigH + 8;
+    if (imgs[sel].caption) { text(ctx, imgs[sel].caption, 26, y + 10, { size: 11.5, color: T.textFaint, maxWidth: p.w - 52 }); y += 18; }
+    // the others, small: tap one to see it big
+    if (imgs.length > 1) {
+      const n = Math.min(imgs.length, 6), tw = (p.w - 48 - (n - 1) * 8) / n;
+      imgs.slice(0, n).forEach((im, i) => {
+        const x = 24 + i * (tw + 8), hv = p.region('g-' + i, x, y, tw, 58, () => { this.params.sel = i; this.refresh(); });
+        fit(get(im.url), x, y, tw, 58, true);
+        if (i === sel || hv) { roundRectPath(ctx, x, y, tw, 58, 12); ctx.strokeStyle = i === sel ? '#ffb44d' : T.text; ctx.lineWidth = 2; ctx.stroke(); }
+      });
+      y += 66;
+    }
+    if (this.params.subject) {
+      pillButton(ctx, T, p, 'g-holo', 24, y + 4, 200, 34, 'Make it a hologram', () => this.h.assistant.photoHologram(this.h.assistant.subject, this.params.sel || 0));
+      y += 46;
+    }
+    if (this.params.text) y = this.para(ctx, T, p, this.params.text, y + 4, { size: 12.5, color: T.textDim });
+    return y;
   }
 
   // ------------------------------------------------------------ Timers

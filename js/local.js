@@ -473,8 +473,9 @@ export function setHoloContext(fn) { holoContext = () => { try { const t = fn();
 
 const HOLO_RULES = `You design holograms for BYTESTEIN, a mixed-reality assistant. A hologram is a 3D model made of simple parts.
 Answer with JSON only: {"name": short title (2-4 words), "say": one or two spoken sentences to the user (address him as Mahdi Sir once, no lists), "parts": [...], "facts": [up to 4 short facts or design notes]}.
-Each part: {"id": short-kebab-id, "label": what it is (2-5 words), "info": one sentence about it, "shape": one of box | cylinder | hexprism | cone | pyramid | sphere | dome | torus | plane, "size": [width, height, depth] in metres, "pos": [x, y, z] centre in metres (y up, ground at y=0), "rot": [x, y, z] degrees (optional), "taper": top radius ratio for cylinders (optional), "color": one of cyan | blue | teal | green | gold | orange | red | pink | purple | white (optional)}.
-Use 8 to 45 parts. Real proportions in metres. Everything stands on or above the ground and touches where it should (no floating gaps unless it really floats).
+Each part: {"id": short-kebab-id, "label": what it is (2-5 words), "info": one sentence about it, "shape": one of box | cylinder | hexprism | cone | pyramid | sphere | dome | torus | plane, "size": [width, height, depth] in metres, "pos": [x, y, z] centre in metres (y up, ground at y=0), "rot": [x, y, z] degrees (optional), "taper": top radius ratio for cylinders (optional), "color": one of cyan | blue | teal | green | gold | orange | red | pink | purple | white (optional accent), "real": the part's true real-world colour as "#rrggbb" (always give it: e.g. concrete #b9b6b0, glass #9fc9dd, grass #4f9a3c, water #2f7fc1, red brick #9c4a35)}.
+The hologram is shown as glowing dots in warm orange; "real" is used when the user asks for true colours.
+Use 12 to 70 parts: enough detail that it is clearly recognisable (for buildings: floors, setbacks, windows bands, roof, spire; for vehicles: body, wheels, windows, lights; for objects: their main pieces). Real proportions in metres. Everything stands on or above the ground and touches where it should (no floating gaps unless it really floats).
 Group a design into recognisable pieces (e.g. a house: foundation, walls, roof, door, windows, garden). Colours: mostly cyan; use one or two other colours for important parts.`;
 
 /** Make a hologram from a description, or change the current one. Returns { name, say, parts, facts }. */
@@ -482,9 +483,9 @@ export async function designHologram({ request, current = null, selected = null 
   if (!ready()) throw new LocalError(409, `My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`);
   const k = keys();
   const user = current
-    ? `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, color }) => ({ id, label, info, shape, size, pos, rot, taper, color })), facts: current.facts })}\n` +
+    ? `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, color, real }) => ({ id, label, info, shape, size, pos, rot, taper, color, real })), facts: current.facts })}\n` +
       (selected ? `The user is pointing at / has selected the part "${selected.id}" (${selected.label}). "this", "it" or "that part" means this part.\n` : '') +
-      `Change it as asked and return the WHOLE updated hologram (keep ids of unchanged parts, keep the name unless asked). Request: ${request}`
+      `Change it as asked and return the WHOLE updated hologram (keep ids of unchanged parts and their "real" colours, keep the name unless asked). Request: ${request}`
     : `Create a hologram of: ${request}`;
   const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'low', max_tokens: 8192, response_format: { type: 'json_object' },
     messages: [{ role: 'system', content: HOLO_RULES }, { role: 'user', content: user }] }, 40000);
@@ -496,11 +497,23 @@ export async function designHologram({ request, current = null, selected = null 
   spec.parts = (Array.isArray(spec.parts) ? spec.parts : []).slice(0, 80).map((p, i) => ({
     id: String(p.id || 'part-' + i).slice(0, 40), label: String(p.label || p.id || 'Part').slice(0, 60), info: String(p.info || '').slice(0, 240),
     shape: String(p.shape || 'box').toLowerCase(), size: [0, 1, 2].map((j) => Math.max(0.01, num(p.size?.[j], 1))), pos: [0, 1, 2].map((j) => num(p.pos?.[j], 0)),
-    rot: p.rot ? [0, 1, 2].map((j) => num(p.rot[j], 0)) : undefined, taper: p.taper != null ? num(p.taper, 1) : undefined, color: p.color }));
+    rot: p.rot ? [0, 1, 2].map((j) => num(p.rot[j], 0)) : undefined, taper: p.taper != null ? num(p.taper, 1) : undefined, color: p.color,
+    real: /^#[0-9a-f]{6}$/i.test(p.real || '') ? p.real : undefined }));
   if (!spec.parts.length) throw new LocalError(502, 'The design came back empty. Please describe it again.');
   spec.name = String(spec.name || current?.name || 'My idea').slice(0, 40);
   spec.facts = (Array.isArray(spec.facts) ? spec.facts : []).slice(0, 6).map(String);
   return spec;
+}
+
+/** Spec lines for a person or thing on show as a hologram (from its Wikipedia summary): "Born: …", "Height: …". */
+export async function subjectSpecs(name, summary) {
+  if (!ready()) return null;
+  const k = keys();
+  const g = await gemini('/chat/completions', { model: k.geminiModel, reasoning_effort: 'none', max_tokens: 600, response_format: { type: 'json_object' },
+    messages: [{ role: 'system', content: 'Answer with JSON only: {"specs": [4 to 6 short lines, each "Label: value", e.g. "Born: 24 June 1987, Rosario", "Height: 1.70 m", "Known for: …", "Nationality: …"]}. Use only facts you are sure of; leave out anything uncertain.' },
+      { role: 'user', content: `${name}\n\n${String(summary || '').slice(0, 1500)}` }] }, 15000);
+  if (!g.ok) return null;
+  try { const j = JSON.parse((g.json.choices?.[0]?.message?.content || '').replace(/^```(?:json)?\s*|\s*```$/g, '')); return (j.specs || []).slice(0, 6).map(String); } catch { return null; }
 }
 
 async function chat({ text, device = {}, image }, extra = '') {

@@ -1,14 +1,14 @@
 // Where holograms live in front of you, and how your hands work on them:
-//  • pinch (or trigger) a part and let go       → select that part (it turns gold and shows its name)
+//  • pinch (or trigger) a part and let go       → select that part (it glows and shows its name)
 //  • pinch and drag sideways                    → turn the model
 //  • pinch with both hands and pull apart       → make it bigger / smaller
 //  • pinch and hold still for a moment, then move → carry it; drop it onto another hologram to combine the two
+//  • in Edit mode: pinch a part and move it      → the part moves; both hands on one part → resize that part
 import * as THREE from 'three';
 import { placement, placementXR } from './glass.js';
 import { Hologram } from './holo.js';
 import * as projects from './projects.js';
 
-const SLOTS = [630, 410, 850]; // up to three side by side (design px across the view) // up to three side by side (design px across the view)
 const _a = new THREE.Vector3(), _b = new THREE.Vector3();
 
 export class HoloStage {
@@ -20,50 +20,47 @@ export class HoloStage {
   }
 
   get open() { return this.items.length > 0; }
+  setActive(h) { this.active = h; for (const x of this.items) x.active = x === h; }
 
-  show(spec, { saved = false } = {}) {
+  /** A new hologram takes the place of the one on show, unless you asked for it next to it (keep). */
+  show(spec, { saved = false, keep = false } = {}) {
+    if (!keep) this.closeAll();
     if (this.items.length >= 3) this.close(this.items[0]);
     const h = new Hologram(spec);
     h.saved = saved;
-    h.onAction = (a) => this.hooks.onAction(a, h);
     this.parent.add(h.root);
-    this.items.push(h); this.active = h;
+    this.items.push(h); this.setActive(h);
     this.place();
     return h;
   }
 
-  replaceSpec(h, spec) { h.setSpec({ ...spec, id: h.spec.id }); }
+  replaceSpec(h, spec, opts) { h.setSpec({ ...spec, id: spec.id || h.spec.id }, opts); }
 
   close(h = this.active) {
     if (!h) return;
     h.dispose();
     this.items = this.items.filter((x) => x !== h);
-    if (this.active === h) this.active = this.items.at(-1) || null;
+    if (this.active === h) this.setActive(this.items.at(-1) || null);
     this.place();
   }
   closeAll() { [...this.items].forEach((h) => this.close(h)); }
 
   /** Distances: within reach of your hands in the headset, a comfortable size on a screen. */
-  layout(R, xr, near) { this.R = R; this.xr = xr; this.near = near; this.place(); }
+  layout(R, xr, near, s = 1) { this.R = R; this.xr = xr; this.near = near; this.s = s; this.place(); }
+  dist() { return this.xr ? (this.near ? 0.62 : Math.min(this.R, 1.0)) : this.R * 0.62; }
   place() {
-    const D = this.xr ? (this.near ? 0.62 : Math.min(this.R, 1.0)) : this.R * 0.62;
+    const D = this.dist();
     const place = this.xr ? placementXR : placement;
     this.items.forEach((h, i) => {
       if (h.moved) return; // you put it somewhere yourself
-      const n = this.items.length, f = n === 1 ? 1 : n === 2 ? 0.62 : 0.5; // smaller when sharing the space
-      const cx = n === 1 ? 630 : n === 2 ? [440, 820][i] : SLOTS[i];
-      const { position } = place(cx, n === 1 ? 470 : 440, D);
+      const n = this.items.length, f = n === 1 ? 1 : n === 2 ? 0.66 : 0.52; // smaller when sharing the space
+      const cx = n === 1 ? 630 : n === 2 ? [450, 810][i] : [360, 630, 900][i];
+      const { position } = place(cx, n === 1 ? 470 : 450, D, this.s || 1);
       h.root.position.copy(position);
       h.root.rotation.set(0, Math.atan2(-position.x, -position.z), 0);
-      h.height = 0.36 * D / 0.75 * f;
-      h.bar.mesh.scale.setScalar(0.27 * D / 0.75 * Math.max(0.75, f));
-      h.bar.mesh.position.set(0, -0.045 * D / 0.75 * f, 0.10 * D / 0.75 * f);
-      h.bar.mesh.rotation.set(-0.55, 0, 0);
+      h.height = 0.4 * D / 0.75 * f * (this.s || 1);
     });
   }
-
-  /** The bars behave like the other panels (buttons, hover, the slider). */
-  barMeshes() { return this.items.map((h) => h.bar.mesh); }
 
   hitTest(raycaster) {
     let best = null;
@@ -75,22 +72,24 @@ export class HoloStage {
   /** Where the sphere waits while holograms are up: small, up and to the left, out of the way. */
   orb() {
     if (!this.items.length) return null;
-    const D = this.xr ? (this.near ? 0.62 : Math.min(this.R, 1.0)) : this.R * 0.62;
-    const { position, pxToM } = (this.xr ? placementXR : placement)(250, 190, D * 1.4);
-    return { pos: position, scale: 70 * pxToM };
+    const D = this.dist();
+    const { position, pxToM } = (this.xr ? placementXR : placement)(230, 150, D * 1.4, this.s || 1);
+    return { pos: position, scale: 64 * pxToM };
   }
 
   // ----- hands
   grabStart(id, worldPos, hit) {
     const h = hit.holo;
-    this.active = h;
+    this.setActive(h);
     h.autoSpin = false;
-    this.grabs.set(id, { h, part: hit.part, start: worldPos.clone(), last: worldPos.clone(), t: performance.now(), moved: 0, mode: 'turn' });
-    const two = [...this.grabs.values()].filter((g) => g.h === h);
-    if (two.length === 2) { // both hands on it: size
+    const editPart = h.editing && hit.part && h.kind !== 'globe' && h.kind !== 'photo' ? h.groupOf(hit.part.id) : null;
+    const g = { h, part: hit.part, start: worldPos.clone(), last: worldPos.clone(), t: performance.now(), moved: 0, mode: editPart ? 'part' : 'turn', grp: editPart };
+    this.grabs.set(id, g);
+    const two = [...this.grabs.values()].filter((x) => x.h === h);
+    if (two.length === 2) {
       const [g1, g2] = two;
-      g1.mode = g2.mode = 'size';
-      h.twoStart = { d: g1.last.distanceTo(g2.last), size: h.size };
+      if (g1.grp && g1.grp === g2.grp) { g1.mode = g2.mode = 'partsize'; h.twoStart = { d: g1.last.distanceTo(g2.last), s: g1.grp.scale.x }; } // both hands on one part: resize it
+      else { g1.mode = g2.mode = 'size'; h.twoStart = { d: g1.last.distanceTo(g2.last), size: h.size }; }
     }
   }
   grabMove(id, worldPos) {
@@ -102,19 +101,38 @@ export class HoloStage {
     if (g.mode === 'turn' && g.moved < 0.012 && performance.now() - g.t > 700) { g.mode = 'carry'; g.offset = h.root.position.clone().sub(local); this.hooks.pulse?.(id); }
     if (g.mode === 'turn') h.setYaw(h.yaw + (local.x - prev.x) * 7);
     else if (g.mode === 'carry') { h.root.position.copy(local).add(g.offset); h.moved = true; }
-    else if (g.mode === 'size' && h.twoStart) {
-      const others = [...this.grabs.values()].filter((x) => x.h === h && x !== g);
-      if (others[0]) h.size = Math.max(0.4, Math.min(2.6, h.twoStart.size * worldPos.distanceTo(others[0].last) / Math.max(0.02, h.twoStart.d)));
+    else if (g.mode === 'part') { // moving one part of your design
+      const parent = g.grp.parent;
+      const now = parent.worldToLocal(_a.copy(worldPos)), was = parent.worldToLocal(_b.copy(g.last));
+      if (g.moved > 0.004) { g.grp.userData.home.add(now.sub(was)); g.edited = true; }
+    } else if ((g.mode === 'size' || g.mode === 'partsize') && h.twoStart) {
+      const other = [...this.grabs.values()].find((x) => x.h === h && x !== g);
+      if (other) {
+        const f = worldPos.distanceTo(other.last) / Math.max(0.02, h.twoStart.d);
+        if (g.mode === 'size') h.size = Math.max(0.4, Math.min(2.6, h.twoStart.size * f));
+        else { g.grp.scale.setScalar(Math.max(0.2, Math.min(5, h.twoStart.s * f))); g.edited = other.edited = true; }
+      }
     }
     g.last.copy(worldPos);
   }
-  /** Returns what happened: a tap on a part, or a hologram dropped onto another. */
+  /** Returns what happened: a tap on a part, a hologram dropped onto another, or an edit to save. */
   grabEnd(id) {
     const g = this.grabs.get(id);
     if (!g) return null;
     this.grabs.delete(id);
     const h = g.h;
     if (g.mode === 'size') { h.twoStart = null; return null; }
+    if (g.mode === 'partsize') {
+      h.twoStart = null;
+      if (!g.edited || [...this.grabs.values()].some((x) => x.grp === g.grp)) return null;
+      const s = g.grp.scale.x; g.grp.scale.setScalar(1);
+      g.part.size = (g.part.size || [1, 1, 1]).map((v) => +(v * s).toFixed(3));
+      return { edited: h, rebuild: true };
+    }
+    if (g.mode === 'part') {
+      if (g.edited) { const p = g.grp.userData.home; g.part.pos = [p.x, p.y, p.z].map((v) => +v.toFixed(3)); return { edited: h }; }
+      return performance.now() - g.t < 900 ? { tap: { holo: h, part: g.part } } : null;
+    }
     if (g.mode === 'carry') {
       const other = this.items.find((x) => x !== h && x.root.position.distanceTo(h.root.position) < 0.16 * Math.max(1, this.R / 1.8));
       return other ? { drop: { moving: h, onto: other } } : null;
@@ -124,13 +142,13 @@ export class HoloStage {
   }
   grabbing() { return this.grabs.size > 0; }
 
-  update(dt, time) { for (const h of this.items) h.update(dt, time); }
+  update(dt, time, pixel) { for (const h of this.items) h.update(dt, time, pixel); }
 
   // ----- projects
   save(h = this.active) {
     if (!h) return null;
     h.spec.id = projects.save(h.spec);
-    h.saved = true; h.bar.dirty = true;
+    h.saved = true;
     return h.spec.id;
   }
 }

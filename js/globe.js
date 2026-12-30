@@ -4,7 +4,7 @@ import * as THREE from 'three';
 
 const ORBIT = 1.3; // where the sun and moon circle, in globe radii
 
-async function landTexture(light) {
+export async function landTexture(light) {
   const rings = await (await fetch('vendor/geo/land.json')).json();
   const W = 2048, H = 1024;
   const c = document.createElement('canvas');

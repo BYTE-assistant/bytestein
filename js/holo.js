@@ -1,54 +1,53 @@
-// Holograms: a 3D holographic model floating over a small projector, like in the films.
-// A hologram is described by a "spec" (name + a list of simple parts: boxes, cylinders, cones, spheres, rings…), so the
-// same thing can be a landmark (Burj Khalifa is built in), an idea the AI turned into parts, or a saved project.
-// You control it with the semicircle bar under it (slide to turn it; − and + to size it; buttons for info, layers,
-// save and close), or with your hands: pinch and drag to turn, both hands to size, pinch a part to select it.
+// Holograms: 3D models made of thousands of glowing dots, in a warm yellow-orange, floating over a small projector.
+// A hologram is described by a "spec": a name and a list of simple parts (boxes, cylinders, cones, spheres, rings…), so
+// the same thing can be a landmark (Burj Khalifa is built in), anything the AI designs, an idea of yours, or a saved
+// project. Two special kinds: the Earth (a coloured globe with a red pin where you are) and a photo turned into dots
+// (a person, an animal, anything in a picture). "True colour" shows every part in its real colour instead of orange.
+// The console under it (console.js) and your hands (holostage.js) control it.
 import * as THREE from 'three';
 import { roundRectPath, text } from './glass.js';
-import { icon } from './icons.js';
+import { landTexture, latLonToVec } from './globe.js';
 
-const CYAN = '#6fdcff';
+export const WARM = '#ffb44d';
+const WARM_RGB = new THREE.Color(WARM);
+// the real-world colour of a part when the AI gave only a colour name
+const REAL = { cyan: '#5fc4e0', blue: '#3c78d8', teal: '#2aa894', green: '#4f9a3c', gold: '#d6a93c', orange: '#e0782c', red: '#c63a30', pink: '#e07ab4',
+  purple: '#8a5cc7', white: '#ececec', grey: '#9aa0a6', gray: '#9aa0a6', black: '#2a2a2a', brown: '#7a5232', glass: '#a9d4e6', concrete: '#b9b6b0', wood: '#9c6b3f' };
+const realOf = (p) => new THREE.Color(/^#[0-9a-f]{6}$/i.test(p.real || '') ? p.real : REAL[String(p.real || p.color || '').toLowerCase()] || '#c4c2bd');
 
 // ------------------------------------------------------------------ the holographic look
-// written without inverse() (WebGL1-safe): the model's own height comes in through a varying computed on the CPU side
-const VERT2 = /* glsl */ `
+// every dot: warm orange (or its real colour), twinkling, built up from the projector, brighter where it is being built
+const PT_VERT = /* glsl */ `
+attribute vec3 aCol;
+attribute vec2 aRand;
 uniform mat4 uHostInv;
-varying vec3 vN, vV;
-varying float vH;
+uniform float uTime, uReveal, uTrue, uBright, uDot, uPixel, uSel, uHover, uOpacity, uDots, uPhoto;
+uniform vec3 uWarm;
+varying vec3 vCol;
+varying float vA;
 void main(){
   vec4 w = modelMatrix * vec4(position, 1.0);
-  vN = normalize(mat3(modelMatrix) * normal);
-  vV = normalize(cameraPosition - w.xyz);
-  vH = (uHostInv * w).y;
-  gl_Position = projectionMatrix * viewMatrix * w;
+  float h = (uHostInv * w).y;
+  vec4 mv = viewMatrix * w;
+  gl_Position = projectionMatrix * mv;
+  float on = step(h, uReveal);
+  float band = smoothstep(0.045, 0.0, abs(uReveal - h)) * step(uReveal, 1.02);
+  float tw = 0.72 + 0.28 * sin(uTime * (1.3 + aRand.x * 2.7) + aRand.y * 40.0);
+  float lum = dot(aCol, vec3(0.3, 0.55, 0.15));
+  vec3 warm = uWarm * mix(0.78, 1.18, aRand.y) * mix(1.0, 0.3 + 1.1 * lum, uPhoto); // a photo keeps its light and shade
+  vec3 c = mix(warm, aCol * 1.05, uTrue);
+  c = mix(c, vec3(1.0, 0.95, 0.82), band * 0.85 + uSel * 0.45);
+  vCol = c * uBright;
+  vA = on * tw * uOpacity * uDots * (0.85 + uHover * 0.5 + uSel * 0.5);
+  gl_PointSize = uDot * (0.65 + aRand.x * 0.7) * (1.0 + band * 1.6 + uSel * 0.3) * uPixel / -mv.z;
 }`;
-
-const FRAG = /* glsl */ `
-uniform vec3 uColor;
-uniform float uTime, uReveal, uSel, uHover, uOpacity, uFill;
-varying vec3 vN, vV;
-varying float vH;
+const PT_FRAG = /* glsl */ `
+varying vec3 vCol;
+varying float vA;
 void main(){
-  if (vH > uReveal) discard; // builds up from the projector
-  float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2);
-  float scan = 0.5 + 0.5 * sin(vH * 260.0 - uTime * 5.0);
-  float band = smoothstep(0.035, 0.0, uReveal - vH) * step(uReveal, 1.02); // the bright line where it is being built
-  float flick = 0.94 + 0.06 * sin(uTime * 37.0 + vH * 9.0);
-  float a = (uFill + 0.55 * fres + 0.07 * scan + 1.2 * band) * flick;
-  vec3 col = mix(uColor, vec3(1.0), 0.25 * fres + 0.6 * band);
-  col = mix(col, vec3(1.0, 0.86, 0.45), uSel * 0.75);           // selected part: warm gold
-  a += uSel * 0.18 + uHover * 0.12;
-  gl_FragColor = vec4(col, a * uOpacity);
-}`;
-
-const LINE_FRAG = /* glsl */ `
-uniform vec3 uColor;
-uniform float uTime, uReveal, uSel, uOpacity;
-varying float vH;
-void main(){
-  if (vH > uReveal) discard;
-  vec3 col = mix(uColor, vec3(1.0, 0.86, 0.45), uSel * 0.8);
-  gl_FragColor = vec4(mix(col, vec3(1.0), 0.35), (0.75 + 0.25 * sin(uTime * 3.0 + vH * 40.0)) * uOpacity);
+  float r = length(gl_PointCoord - 0.5);
+  if (r > 0.5) discard;
+  gl_FragColor = vec4(vCol, vA * smoothstep(0.5, 0.05, r));
 }`;
 const LINE_VERT = /* glsl */ `
 uniform mat4 uHostInv;
@@ -58,9 +57,16 @@ void main(){
   vH = (uHostInv * w).y;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
-
-const COLORS = { cyan: CYAN, blue: '#5aa8ff', teal: '#4fffd8', green: '#7dffa8', gold: '#ffd36b', orange: '#ffad5a', red: '#ff6b6b', pink: '#ff8ad8', purple: '#b58cff', white: '#e8f6ff' };
-const colorOf = (c) => new THREE.Color(COLORS[String(c || '').toLowerCase()] || (/^#[0-9a-f]{6}$/i.test(c || '') ? c : CYAN));
+const LINE_FRAG = /* glsl */ `
+uniform vec3 uWarm, uReal;
+uniform float uTime, uReveal, uSel, uOpacity, uLines, uTrue, uBright;
+varying float vH;
+void main(){
+  if (vH > uReveal) discard;
+  vec3 col = mix(uWarm, uReal, uTrue);
+  col = mix(col, vec3(1.0, 0.95, 0.8), uSel * 0.6);
+  gl_FragColor = vec4(col * uBright, (0.8 + 0.2 * sin(uTime * 3.0 + vH * 40.0)) * uOpacity * uLines);
+}`;
 
 function geometryFor(part) {
   const [sx = 1, sy = 1, sz = 1] = part.size || [];
@@ -77,13 +83,57 @@ function geometryFor(part) {
       const g = new THREE.SphereGeometry(0.5, seg, Math.max(8, seg / 2), 0, Math.PI * 2, 0, part.shape === 'dome' ? Math.PI / 2 : Math.PI);
       g.scale(sx, sy * (part.shape === 'dome' ? 2 : 1), sz); return g;
     }
-    case 'torus': case 'ring': { const g = new THREE.TorusGeometry(sx / 2 - sy / 2, sy / 2, 12, seg); g.rotateX(Math.PI / 2); return g; }
+    case 'torus': case 'ring': { const g = new THREE.TorusGeometry(Math.max(0.01, sx / 2 - sy / 2), sy / 2, 12, seg); g.rotateX(Math.PI / 2); return g; }
     case 'plane': { const g = new THREE.BoxGeometry(sx, Math.max(0.002, sy), sz); return g; }
     default: return new THREE.BoxGeometry(sx, sy, sz);
   }
 }
 
-// ------------------------------------------------------------------ built-in landmarks
+// ------------------------------------------------------------------ dots on surfaces and along edges
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c2 = new THREE.Vector3(), _ab = new THREE.Vector3(), _ac = new THREE.Vector3();
+function triStats(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const p = g.attributes.position.array.slice(), n = p.length / 9, cum = new Float32Array(n);
+  let A = 0;
+  for (let t = 0; t < n; t++) {
+    _a.fromArray(p, t * 9); _b.fromArray(p, t * 9 + 3); _c2.fromArray(p, t * 9 + 6);
+    A += _ab.subVectors(_b, _a).cross(_ac.subVectors(_c2, _a)).length() / 2; cum[t] = A;
+  }
+  if (g !== geo) g.dispose();
+  return { p, cum, total: A };
+}
+function segStats(edges) {
+  const p = edges.attributes.position.array, n = p.length / 6, cum = new Float32Array(n);
+  let L = 0;
+  for (let s = 0; s < n; s++) { _a.fromArray(p, s * 6); _b.fromArray(p, s * 6 + 3); L += _a.distanceTo(_b); cum[s] = L; }
+  return { p, cum, total: L };
+}
+const pick = (cum, r) => { let lo = 0, hi = cum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < r) lo = m + 1; else hi = m; } return lo; };
+function sampleTris(st, n, out, o) {
+  for (let i = 0; i < n; i++) {
+    const t = pick(st.cum, Math.random() * st.total);
+    let u = Math.random(), v = Math.random(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+    for (let k = 0; k < 3; k++) out[(o + i) * 3 + k] = st.p[t * 9 + k] + u * (st.p[t * 9 + 3 + k] - st.p[t * 9 + k]) + v * (st.p[t * 9 + 6 + k] - st.p[t * 9 + k]);
+  }
+}
+function sampleSegs(st, n, out, o) {
+  for (let i = 0; i < n; i++) {
+    const s = pick(st.cum, Math.random() * st.total), f = Math.random();
+    for (let k = 0; k < 3; k++) out[(o + i) * 3 + k] = st.p[s * 6 + k] + f * (st.p[s * 6 + 3 + k] - st.p[s * 6 + k]);
+  }
+}
+function pointGeometry(pos, cols) {
+  const n = pos.length / 3, rnd = new Float32Array(n * 2);
+  for (let i = 0; i < n * 2; i++) rnd[i] = Math.random();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aCol', new THREE.BufferAttribute(cols, 3));
+  g.setAttribute('aRand', new THREE.BufferAttribute(rnd, 2));
+  return g;
+}
+const HIT_MAT = new THREE.MeshBasicMaterial({ visible: false }); // not drawn, but your pointer and fingers can touch it
+
+// ------------------------------------------------------------------ built-in landmarks and the Earth
 /** Burj Khalifa, Dubai: a Y-shaped tower of three wings around a hexagonal core, stepping back in a spiral, with the spire. */
 export function burjKhalifa() {
   const parts = [];
@@ -91,8 +141,7 @@ export function burjKhalifa() {
     : top <= 390 ? ['Residences', 'Floors 44–108: about 900 private apartments, with sky lobbies on 43, 76 and 123.']
       : top <= 520 ? ['Offices & “At the Top”', 'Floors 111–154: corporate suites; the observation decks “At the Top” are on 124–125 and the SKY lounge on 148 (555 m).']
         : ['Upper floors', 'Floors 155–163: mechanical floors and communications, up to the last occupied floor at about 585 m.']);
-  parts.push({ id: 'podium', label: 'Podium & entrance', shape: 'hexprism', size: [150, 18, 150], pos: [0, 9, 0], info: 'The podium holds the lobbies for the hotel, the residences and the offices.' });
-  // three wings; each steps back tier by tier, and the three take turns, so the tower spirals as it rises
+  parts.push({ id: 'podium', label: 'Podium & entrance', shape: 'hexprism', size: [150, 18, 150], pos: [0, 9, 0], real: '#b9b6b0', info: 'The podium holds the lobbies for the hotel, the residences and the offices.' });
   const tiers = 9, wingLen = 64, wingW = 28;
   for (let w = 0; w < 3; w++) {
     const ang = (w * 120 + 90) * Math.PI / 180;
@@ -102,188 +151,242 @@ export function burjKhalifa() {
       const len = wingLen * (1 - t / (tiers + 1.2)), h = top - lo;
       const [lbl, info] = zone(top);
       const r = 14 + len / 2;
-      parts.push({ id: `w${w}t${t}`, label: lbl, info, shape: 'box', size: [len, h, wingW * (1 - t * 0.045)], pos: [Math.cos(ang) * r, lo + h / 2, -Math.sin(ang) * r], rot: [0, ang * 180 / Math.PI, 0], group: 'tower' });
+      parts.push({ id: `w${w}t${t}`, label: lbl, info, shape: 'box', size: [len, h, wingW * (1 - t * 0.045)], pos: [Math.cos(ang) * r, lo + h / 2, -Math.sin(ang) * r], rot: [0, ang * 180 / Math.PI, 0], real: '#a9c3d4', group: 'tower' });
     }
   }
-  parts.push({ id: 'core', label: 'Central core', shape: 'hexprism', size: [34, 585, 34], pos: [0, 18 + 585 / 2 - 9, 0], info: 'A hexagonal concrete core runs up the middle and holds the lifts; the three wings buttress it, which is what lets the tower stand so tall.' });
-  parts.push({ id: 'crown', label: 'Upper floors', shape: 'cylinder', taper: 0.6, size: [26, 50, 26], pos: [0, 610, 0], info: 'The last occupied floor is at about 585 m.' });
-  parts.push({ id: 'spire', label: 'Spire', shape: 'cylinder', taper: 0.12, size: [10, 218, 10], pos: [0, 828 - 109, 0], info: 'The steel spire is over 200 m tall, built inside the tower and jacked into place; the tip reaches 828 m.' });
+  parts.push({ id: 'core', label: 'Central core', shape: 'hexprism', size: [34, 585, 34], pos: [0, 18 + 585 / 2 - 9, 0], real: '#c9d6de', info: 'A hexagonal concrete core runs up the middle and holds the lifts; the three wings buttress it, which is what lets the tower stand so tall.' });
+  parts.push({ id: 'crown', label: 'Upper floors', shape: 'cylinder', taper: 0.6, size: [26, 50, 26], pos: [0, 610, 0], real: '#c9d6de', info: 'The last occupied floor is at about 585 m.' });
+  parts.push({ id: 'spire', label: 'Spire', shape: 'cylinder', taper: 0.12, size: [10, 218, 10], pos: [0, 828 - 109, 0], real: '#d9dde0', info: 'The steel spire is over 200 m tall, built inside the tower and jacked into place; the tip reaches 828 m.' });
   return {
     name: 'Burj Khalifa', kind: 'landmark', unit: 'm', height: 828, parts,
-    facts: ['The tallest building in the world: 828 metres, in Downtown Dubai.', 'Opened on 4 January 2010, after about six years of building.',
-      'Designed by Adrian Smith at Skidmore, Owings & Merrill; its Y-shaped plan is inspired by the Hymenocallis desert flower.',
-      '163 floors above ground, 57 lifts, and the highest observation deck at 555 metres on floor 148.'],
+    facts: ['Height: 828 m, the tallest building in the world', 'Opened: 4 January 2010, in Downtown Dubai', 'Architect: Adrian Smith, Skidmore, Owings & Merrill',
+      'Floors: 163 above ground, 57 lifts', 'Highest deck: 555 m, floor 148'],
   };
 }
-const LANDMARKS = [{ re: /burj (?:al )?khalifa|tallest building/i, make: burjKhalifa }];
-export const builtIn = (name) => LANDMARKS.find((l) => l.re.test(name))?.make() || null;
-
-// ------------------------------------------------------------------ the semicircle bar
-const BAR_W = 520, BAR_H = 300, CX = BAR_W / 2, CY = 236, RAD = 200;
-class HoloBar {
-  constructor(holo) {
-    this.holo = holo;
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = BAR_W * 2; this.canvas.height = BAR_H * 2;
-    this.ctx = this.canvas.getContext('2d');
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.material = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, BAR_H / BAR_W), this.material);
-    this.mesh.userData.panel = this;
-    this.mesh.renderOrder = 6;
-    this.regions = []; this.hover = null; this.dirty = true; this.w = BAR_W; this.h = BAR_H; this.pad = 0;
-  }
-  region(id, x, y, w, h, onClick, meta = {}) { this.regions.push({ id, x, y, w, h, onClick, ...meta }); return this.hover === id; }
-  uvToLocal(uv) { return { x: uv.x * BAR_W, y: (1 - uv.y) * BAR_H }; }
-  hit(uv) {
-    const p = this.uvToLocal(uv);
-    for (let i = this.regions.length - 1; i >= 0; i--) {
-      const r = this.regions[i];
-      if (r.arc) { const d = Math.hypot(p.x - CX, p.y - CY); if (d > RAD - 34 && d < RAD + 34 && p.y < CY + 6) return { region: r, local: p }; continue; }
-      if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return { region: r, local: p };
-    }
-    return null; // the empty middle of the arc lets your pointer through to the hologram
-  }
-  setHover(id) { if (this.hover !== id) { this.hover = id; this.dirty = true; } }
-  setOpacity(a) { this.material.opacity = a; }
-  redraw() {
-    const c = this.ctx, H = this.holo;
-    c.setTransform(2, 0, 0, 2, 0, 0);
-    c.clearRect(0, 0, BAR_W, BAR_H);
-    this.regions = [];
-    const glow = (blur) => { c.shadowColor = 'rgba(111,220,255,0.9)'; c.shadowBlur = blur; };
-    // the arc: a dim track with ticks, the bright part up to the knob, and the knob itself
-    const frac = ((H.yaw / (Math.PI * 2)) % 1 + 1) % 1; // 0..1 around
-    const kA = Math.PI + frac * Math.PI; // left end = 0°, right end = 360°
-    c.lineCap = 'round';
-    c.strokeStyle = 'rgba(111,220,255,0.22)'; c.lineWidth = 20; c.beginPath(); c.arc(CX, CY, RAD, Math.PI, 0); c.stroke();
-    glow(14); c.strokeStyle = 'rgba(111,220,255,0.85)'; c.lineWidth = 4; c.beginPath(); c.arc(CX, CY, RAD, Math.PI, kA); c.stroke();
-    c.shadowBlur = 0;
-    for (let i = 0; i <= 24; i++) {
-      const a = Math.PI + (i / 24) * Math.PI, r1 = RAD - 16, r2 = RAD - (i % 6 === 0 ? 28 : 22);
-      c.strokeStyle = 'rgba(111,220,255,0.45)'; c.lineWidth = i % 6 === 0 ? 2 : 1;
-      c.beginPath(); c.moveTo(CX + Math.cos(a) * r1, CY + Math.sin(a) * r1); c.lineTo(CX + Math.cos(a) * r2, CY + Math.sin(a) * r2); c.stroke();
-    }
-    const kx = CX + Math.cos(kA) * RAD, ky = CY + Math.sin(kA) * RAD;
-    const track = this.region('track', 0, 0, 0, 0, null, { arc: true, onDrag: (p) => {
-      let a = Math.atan2(p.y - CY, p.x - CX); if (a > 0) a = p.x < CX ? Math.PI : 0; // below the arc: clamp to an end
-      const f = (a < 0 ? a + Math.PI * 2 : a) / Math.PI - 1; // 0..1 from left to right
-      H.setYaw(Math.max(0, Math.min(1, f)) * Math.PI * 2); H.autoSpin = false;
-    } });
-    glow(18); c.fillStyle = '#e9fbff'; c.beginPath(); c.arc(kx, ky, track ? 15 : 12, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
-    c.fillStyle = 'rgba(10,40,55,0.9)'; c.beginPath(); c.arc(kx, ky, 4, 0, Math.PI * 2); c.fill();
-    text(c, `${Math.round(frac * 360)}°`, kx, ky - 22, { size: 13, weight: 600, color: '#cff4ff', align: 'center' });
-    // − and + at the two ends: size
-    const endBtn = (id, x, label, fn) => {
-      const hv = this.region(id, x - 24, CY - 4, 48, 48, fn);
-      glow(hv ? 16 : 6); c.strokeStyle = hv ? '#e9fbff' : 'rgba(111,220,255,0.8)'; c.lineWidth = 2;
-      c.beginPath(); c.arc(x, CY + 20, 19, 0, Math.PI * 2); c.stroke(); c.shadowBlur = 0;
-      text(c, label, x, CY + 28, { size: 24, weight: 500, color: '#e9fbff', align: 'center' });
-    };
-    endBtn('zout', CX - RAD, '−', () => H.zoom(1 / 1.2));
-    endBtn('zin', CX + RAD, '+', () => H.zoom(1.2));
-    // inside the arc: the name, and four small buttons
-    text(c, H.spec.name.toUpperCase(), CX, CY - 118, { size: 17, weight: 600, color: '#e9fbff', align: 'center', spacing: 2, maxWidth: 300 });
-    const sel = H.selected ? H.parts.find((p) => p.userData.part.id === H.selected)?.userData.part : null;
-    text(c, sel ? `Selected: ${sel.label || sel.id}` : (H.saved ? 'Saved in your projects' : 'Not saved yet'), CX, CY - 96, { size: 12, color: sel ? '#ffe2a0' : 'rgba(200,240,255,0.7)', align: 'center', maxWidth: 320 });
-    const btns = [['info', 'info', 'Info', () => H.onAction?.('info')], ['layers', 'layers', H.explodeT > 0 ? 'Together' : 'Layers', () => H.explode(H.explodeT > 0 ? 0 : 1)],
-      ['save', 'save', 'Save', () => H.onAction?.('save')], ['close', 'x', 'Close', () => H.onAction?.('close')]];
-    btns.forEach(([id, ic, label, fn], i) => {
-      const x = CX - 150 + i * 100, y = CY - 78;
-      const hv = this.region('b-' + id, x - 34, y, 68, 66, fn);
-      roundRectPath(c, x - 30, y, 60, 60, 18);
-      c.fillStyle = hv ? 'rgba(111,220,255,0.28)' : 'rgba(111,220,255,0.10)'; c.fill();
-      glow(hv ? 12 : 0); c.strokeStyle = hv ? '#e9fbff' : 'rgba(111,220,255,0.6)'; c.lineWidth = 1.5; c.stroke(); c.shadowBlur = 0;
-      icon(c, ic, x - 11, y + 9, 22, '#e9fbff', 1.8);
-      text(c, label, x, y + 50, { size: 11, weight: 600, color: '#cff4ff', align: 'center' });
-    });
-    this.texture.needsUpdate = true;
-    this.dirty = false;
-  }
+export function earthSpec(loc) {
+  return { name: 'Earth', kind: 'globe', loc: loc || null,
+    parts: [{ id: 'earth', label: 'Earth', info: 'Our planet, with the oceans, forests, deserts and ice in their colours.' }, { id: 'you', label: 'You are here', info: loc?.label || 'Your live location.' }],
+    facts: ['Diameter: 12,742 km', 'Surface: 71% water', 'One turn: 23 h 56 min', loc?.label ? `You: ${loc.label}` : 'Your location: waiting for it'] };
 }
+const LANDMARKS = [{ re: /burj (?:al )?khalifa|tallest building/i, make: burjKhalifa }, { re: /^(?:the )?(?:earth|globe|world|planet earth|planet|whole world|world map)$/i, make: () => earthSpec() }];
+export const builtIn = (name) => LANDMARKS.find((l) => l.re.test(String(name).trim()))?.make() || null;
 
 // ------------------------------------------------------------------ the hologram
 const _box = new THREE.Box3(), _v = new THREE.Vector3(), _c = new THREE.Vector3();
+const BUDGET = 26000; // dots per hologram: detailed, and still light for the headset
 
 export class Hologram {
   constructor(spec, { height = 0.34 } = {}) {
-    this.root = new THREE.Group();       // placed in front of you; the projector and the bar live here
-    this.turn = new THREE.Group();       // turns (the slider / your hands)
-    this.model = new THREE.Group();      // the parts, normalised to 1 unit tall
-    this.root.add(this.turn); this.turn.add(this.model);
+    this.root = new THREE.Group();       // placed in front of you; the projector lives here
+    this.turn = new THREE.Group();       // turns (the console's slider / your hands)
+    this.tilt = new THREE.Group();       // the globe tips to show your latitude
+    this.model = new THREE.Group();      // the parts, normalised to 1 unit
+    this.root.add(this.turn); this.turn.add(this.tilt); this.tilt.add(this.model);
     this.height = height;
-    this.shared = { uTime: { value: 0 }, uReveal: { value: 0 }, uHostInv: { value: new THREE.Matrix4() } };
-    this.yaw = 0.6; this.yawShown = 0.6; this.size = 1; this.sizeShown = 0; this.explodeT = 0; this.explodeV = 0;
+    this.shared = {
+      uTime: { value: 0 }, uReveal: { value: 0 }, uHostInv: { value: new THREE.Matrix4() }, uTrue: { value: 0 }, uBright: { value: 1 },
+      uDot: { value: 0.0042 }, uPixel: { value: 1000 }, uWarm: { value: WARM_RGB.clone() }, uDots: { value: 1 }, uLines: { value: 0.3 }, uPhoto: { value: 0 },
+    };
+    this.yaw = 0.6; this.yawShown = 0.6; this.tiltT = 0; this.size = 1; this.sizeShown = 0; this.explodeT = 0; this.explodeV = 0;
     this.autoSpin = true; this.selected = null; this.hovered = null; this.saved = false;
+    this.trueColor = 0; this.wire = 0; this.bright = 1; this.dot = 1; this.specsOn = false; this.editing = false;
     this.buildProjector();
-    this.bar = new HoloBar(this);
-    this.root.add(this.bar.mesh);
     this.label = this.makeLabel();
     this.turn.add(this.label);
+    this.specsCard = this.makeSpecs();
+    this.root.add(this.specsCard);
     this.setSpec(spec);
   }
 
-  setSpec(spec, { rebuild = true } = {}) {
+  get kind() { return this.spec.kind; }
+  revealed() { return this.shared.uReveal.value > 0.2; }
+
+  setSpec(spec, { instant = false } = {}) {
     this.spec = spec;
-    if (!rebuild) return;
-    for (const m of this.parts || []) { m.geometry.dispose(); m.material.dispose(); m.userData.edges?.geometry.dispose(); }
-    this.model.clear();
-    this.parts = [];
-    for (const part of spec.parts || []) {
-      const geo = geometryFor(part);
-      const mat = new THREE.ShaderMaterial({ vertexShader: VERT2, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-        uniforms: { ...this.shared, uColor: { value: colorOf(part.color) }, uSel: { value: 0 }, uHover: { value: 0 }, uOpacity: { value: 1 }, uFill: { value: 0.05 } } });
-      const mesh = new THREE.Mesh(geo, mat);
+    this.build = (this.build || 0) + 1;
+    for (const g of this.parts || []) g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== HIT_MAT) { o.material.map?.dispose(); o.material.dispose(); } });
+    this.model.clear(); this.parts = []; this.hits = []; this.globe = null;
+    this.tilt.rotation.set(0, 0, 0); this.tilt.position.set(0, 0, 0); this.tiltT = 0;
+    this.shared.uPhoto.value = spec.kind === 'photo' ? 1 : 0;
+    if (spec.kind === 'globe') this.buildGlobe(spec);
+    else if (spec.kind === 'photo') this.buildPhoto(spec, this.build);
+    else this.buildParts(spec);
+    this.shared.uReveal.value = instant ? 1.05 : 0;
+    this.label.visible = false; this.label.userData.key = '';
+    if (this.selected && !spec.parts?.some((p) => p.id === this.selected)) this.selected = null;
+    if (this.selected) this.select(this.selected, true);
+    this.specsKey = '';
+  }
+
+  partMaterials(part, real) {
+    const u = { uSel: { value: 0 }, uHover: { value: 0 }, uOpacity: { value: 1 } };
+    const pts = new THREE.ShaderMaterial({ vertexShader: PT_VERT, fragmentShader: PT_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, ...u } });
+    const lines = new THREE.ShaderMaterial({ vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, ...u, uReal: { value: real } } });
+    return { pts, lines, u };
+  }
+
+  buildParts(spec) {
+    const specs = spec.parts || [];
+    const geos = specs.map((p) => geometryFor(p));
+    // lay the solid parts out to measure the whole model, then sample dots in proportion to each part's size
+    specs.forEach((part, i) => {
+      const grp = new THREE.Group();
       const [x = 0, y = 0, z = 0] = part.pos || [], [rx = 0, ry = 0, rz = 0] = part.rot || [];
-      mesh.position.set(x, y, z); mesh.rotation.set(rx * Math.PI / 180, ry * Math.PI / 180, rz * Math.PI / 180);
-      mesh.userData.part = part; mesh.userData.home = mesh.position.clone();
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), new THREE.ShaderMaterial({ vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        uniforms: { ...this.shared, uColor: { value: colorOf(part.color) }, uSel: { value: 0 }, uOpacity: { value: 1 } } }));
-      mesh.add(edges); mesh.userData.edges = edges;
-      this.model.add(mesh); this.parts.push(mesh);
-    }
-    // fit to 1 unit tall, standing on the projector, centred
+      grp.position.set(x, y, z); grp.rotation.set(rx * Math.PI / 180, ry * Math.PI / 180, rz * Math.PI / 180);
+      const hit = new THREE.Mesh(geos[i], HIT_MAT); hit.userData.part = part; grp.add(hit); this.hits.push(hit);
+      grp.userData = { part, home: grp.position.clone(), hit };
+      this.model.add(grp); this.parts.push(grp);
+    });
+    this.normalise();
+    const stats = geos.map((g) => { const e = new THREE.EdgesGeometry(g, 25); return { tri: triStats(g), seg: segStats(e), edges: e }; });
+    const A = stats.reduce((s, x) => s + x.tri.total, 0) || 1, L = stats.reduce((s, x) => s + x.seg.total, 0) || 1;
+    this.parts.forEach((grp, i) => {
+      const part = specs[i], st = stats[i], real = realOf(part);
+      const nS = Math.max(40, Math.round(BUDGET * 0.6 * st.tri.total / A)), nE = st.seg.total > 0 ? Math.max(24, Math.round(BUDGET * 0.4 * st.seg.total / L)) : 0;
+      const pos = new Float32Array((nS + nE) * 3), col = new Float32Array((nS + nE) * 3);
+      sampleTris(st.tri, nS, pos, 0); if (nE) sampleSegs(st.seg, nE, pos, nS);
+      for (let j = 0; j < nS + nE; j++) col.set([real.r, real.g, real.b], j * 3);
+      const { pts, lines, u } = this.partMaterials(part, real);
+      const points = new THREE.Points(pointGeometry(pos, col), pts); points.frustumCulled = false;
+      grp.add(points, new THREE.LineSegments(st.edges, lines));
+      grp.userData.u = u;
+    });
+  }
+
+  /** Fit the model: the biggest side is 1 unit, standing on the projector, centred. */
+  normalise() {
     this.model.scale.setScalar(1); this.model.position.set(0, 0, 0);
-    this.turn.remove(this.model); // measured on its own, not as it stands in front of you
+    this.tilt.remove(this.model);
     this.model.updateMatrixWorld(true);
     _box.setFromObject(this.model);
-    this.turn.add(this.model);
-    const sz = _box.getSize(_v), k = 1 / Math.max(sz.y, sz.x, sz.z, 1e-6); // the biggest side is 1 unit
+    this.tilt.add(this.model);
+    const sz = _box.getSize(_v), k = 1 / Math.max(sz.y, sz.x, sz.z, 1e-6);
     _box.getCenter(_c);
     this.model.scale.setScalar(k);
     this.model.position.set(-_c.x * k, -_box.min.y * k + 0.04, -_c.z * k);
     this.center = new THREE.Vector3(_c.x, (_box.min.y + _box.max.y) / 2, _c.z);
-    for (const m of this.parts) { // which way each part flies when the model is taken apart
-      const d = m.userData.home.clone().sub(this.center); d.y *= 0.6;
-      m.userData.out = d.lengthSq() > 1e-9 ? d.normalize().multiplyScalar(0.35 / k) : new THREE.Vector3(0, 0.2 / k, 0);
+    for (const g of this.parts) { // which way each part flies when the model is taken apart
+      const d = g.userData.home.clone().sub(this.center); d.y *= 0.6;
+      g.userData.out = d.lengthSq() > 1e-9 ? d.normalize().multiplyScalar(0.35 / k) : new THREE.Vector3(0, 0.2 / k, 0);
     }
-    this.shared.uReveal.value = 0; // build it up again
-    this.label.visible = false;
-    this.bar.dirty = true;
+  }
+
+  /** The Earth in its colours, with a red pin and a pulsing ring where you are. */
+  buildGlobe(spec) {
+    const R = 0.45;
+    const grp = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.97 });
+    const build = this.build;
+    landTexture(false).then((t) => { if (build === this.build) { mat.map = t; mat.needsUpdate = true; } else t.dispose(); });
+    const earth = new THREE.Mesh(new THREE.SphereGeometry(R, 72, 48), mat);
+    earth.userData.part = spec.parts[0];
+    grp.add(earth); this.hits.push(earth);
+    // atmosphere: a soft blue rim
+    const rim = new THREE.Mesh(new THREE.SphereGeometry(R * 1.04, 64, 32), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
+      vertexShader: 'varying vec3 vN, vV; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix)*normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: 'varying vec3 vN, vV; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.0); gl_FragColor = vec4(0.45, 0.75, 1.0, f * 0.7); }' }));
+    grp.add(rim);
+    // the pin
+    const pin = new THREE.Group();
+    const red = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.02, 20, 14), red); head.position.y = 0.07;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0015, 0.065, 8), red); stem.position.y = 0.033;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.016, 0.024, 40), new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.002;
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.032, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff4040, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.position.y = 0.07;
+    const pinHit = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), HIT_MAT); pinHit.position.y = 0.05; pinHit.userData.part = spec.parts[1];
+    pin.add(head, stem, ring, glow, pinHit); this.hits.unshift(pinHit);
+    grp.add(pin);
+    this.globe = { grp, earth, pin, ring, R };
+    this.tilt.position.y = 0.05 + R; // the Earth tips about its own centre
+    this.model.add(grp); this.parts.push(grp);
+    grp.userData = { part: spec.parts[0], home: new THREE.Vector3(), out: new THREE.Vector3() };
+    this.model.scale.setScalar(1); this.model.position.set(0, 0, 0);
+    this.setLocation(spec.loc);
+  }
+  setLocation(loc) {
+    if (!this.globe) return;
+    this.spec.loc = loc || null;
+    const g = this.globe;
+    g.pin.visible = !!loc;
+    if (!loc) return;
+    const p = latLonToVec(loc.lat, loc.lon, g.R);
+    g.pin.position.copy(p);
+    g.pin.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p.clone().normalize());
+    const you = this.spec.parts.find((x) => x.id === 'you'); if (you) you.info = loc.label || you.info;
+    this.spec.facts = earthSpec(loc).facts;
+    this.label.userData.key = '';
+  }
+  /** Turn the Earth so your pin faces you, tipped to your latitude. */
+  faceLocation() {
+    const loc = this.spec.loc; if (!loc) return false;
+    const th = ((loc.lon + 180) * Math.PI) / 180;
+    this.autoSpin = false;
+    this.yaw = Math.PI / 2 - th; this.tiltT = (loc.lat * Math.PI) / 180;
+    return true;
+  }
+
+  /** A picture made into dots: the background is left out, brighter parts stand forward a little, so it reads in 3D. */
+  async buildPhoto(spec, build) {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => no(new Error('picture')); i.src = spec.image; }).catch(() => null);
+    if (!img || build !== this.build) return;
+    const W = 170, H = Math.max(40, Math.min(240, Math.round(W * img.naturalHeight / img.naturalWidth)));
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, W, H);
+    let d; try { d = ctx.getImageData(0, 0, W, H).data; } catch { return; } // a picture that won't let itself be read
+    // background: the average colour of the border, if the border is fairly even
+    let br = 0, bg = 0, bb = 0; const border = [];
+    for (let x = 0; x < W; x++) for (const y of [0, 1, H - 2, H - 1]) border.push((y * W + x) * 4);
+    for (let y = 0; y < H; y++) for (const x of [0, 1, W - 2, W - 1]) border.push((y * W + x) * 4);
+    for (const i of border) { br += d[i]; bg += d[i + 1]; bb += d[i + 2]; }
+    br /= border.length; bg /= border.length; bb /= border.length;
+    let spread = 0; for (const i of border) spread += Math.hypot(d[i] - br, d[i + 1] - bg, d[i + 2] - bb); spread /= border.length;
+    const cut = spread < 38 ? 52 : 0; // an even background is cut away by its colour; a busy one by an oval around the subject
+    const pos = [], col = [], asp = W / H;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4; if (d[i + 3] < 40) continue;
+      if (cut && Math.hypot(d[i] - br, d[i + 1] - bg, d[i + 2] - bb) < cut) continue;
+      if (!cut) { const ex = (x / W - 0.5) / 0.44, ey = (y / H - 0.47) / 0.56, e = ex * ex + ey * ey; if (e > 1 || (e > 0.7 && Math.random() < (e - 0.7) / 0.3)) continue; }
+      const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255, lum = 0.3 * r + 0.55 * g + 0.15 * b;
+      for (let k = 0; k < 2; k++) {
+        const xn = (x + Math.random()) / W - 0.5, yn = 1 - (y + Math.random()) / H;
+        const z = (lum - 0.5) * 0.12 + 0.16 * Math.sqrt(Math.max(0, 1 - (xn * 2) ** 2)) + (Math.random() - 0.5) * 0.01;
+        pos.push(xn * asp, yn, z); col.push(r, g, b);
+      }
+    }
+    const part = spec.parts?.[0] || { id: 'figure', label: spec.name };
+    const grp = new THREE.Group();
+    const { pts, u } = this.partMaterials(part, new THREE.Color(1, 1, 1));
+    const points = new THREE.Points(pointGeometry(new Float32Array(pos), new Float32Array(col)), pts); points.frustumCulled = false;
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(asp, 1, 0.25), HIT_MAT); hit.position.set(0, 0.5, 0.08); hit.userData.part = part;
+    grp.add(points, hit); this.hits.push(hit);
+    grp.userData = { part, home: new THREE.Vector3(), out: new THREE.Vector3(), u };
+    this.model.add(grp); this.parts.push(grp);
+    this.normalise();
+    this.shared.uReveal.value = 0;
+    this.autoSpin = false; this.yaw = 0; // a picture faces you
   }
 
   buildProjector() {
     const g = new THREE.Group();
-    const ringMat = new THREE.MeshBasicMaterial({ color: CYAN, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const ringMat = new THREE.MeshBasicMaterial({ color: WARM, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     for (const [r, w, o] of [[0.36, 0.012, 0.9], [0.30, 0.006, 0.5], [0.22, 0.004, 0.35]]) {
       const m = new THREE.Mesh(new THREE.RingGeometry(r - w, r, 72), ringMat.clone()); m.material.opacity = o; m.rotation.x = -Math.PI / 2; g.add(m);
     }
-    // the light rising from the projector
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.34, 1.05, 48, 1, true), new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      uniforms: { uColor: { value: new THREE.Color(CYAN) }, uTime: this.shared.uTime },
+      uniforms: { uColor: { value: new THREE.Color(WARM) }, uTime: this.shared.uTime },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform vec3 uColor; uniform float uTime; varying vec2 vUv; void main(){ float a = pow(1.0 - vUv.y, 2.5) * 0.10 * (0.8 + 0.2 * sin(vUv.x * 60.0 + uTime * 2.0)); gl_FragColor = vec4(uColor, a); }',
+      fragmentShader: 'uniform vec3 uColor; uniform float uTime; varying vec2 vUv; void main(){ float a = pow(1.0 - vUv.y, 2.5) * 0.07 * (0.8 + 0.2 * sin(vUv.x * 60.0 + uTime * 2.0)); gl_FragColor = vec4(uColor, a); }',
     }));
     cone.position.y = 0.52; g.add(cone);
-    // drifting motes
     const n = 160, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.36; pos.set([Math.cos(a) * r, Math.random(), Math.sin(a) * r], i * 3); }
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: CYAN, size: 0.0035, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: WARM, size: 0.0035, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
     g.add(this.motes);
-    this.projector = g;
+    this.projector = g; this.rings = g.children.slice(0, 3);
     this.root.add(g);
   }
 
@@ -296,84 +399,147 @@ export class Hologram {
   }
   showLabel(part) {
     const L = this.label;
-    if (!part) { L.visible = false; return; }
-    const key = part.id + '|' + (part.label || '');
+    const key = part.id + '|' + (part.label || '') + '|' + (part.info || '');
     if (L.userData.key !== key) {
       L.userData.key = key;
       const c = L.userData.cv.getContext('2d'); c.clearRect(0, 0, 768, 256);
-      roundRectPath(c, 8, 8, 752, 160, 40); c.fillStyle = 'rgba(6,24,34,0.82)'; c.fill();
-      c.strokeStyle = 'rgba(255,226,160,0.9)'; c.lineWidth = 4; c.stroke();
-      text(c, part.label || part.id, 44, 78, { size: 44, weight: 600, color: '#ffe8b0', maxWidth: 680 });
-      text(c, part.info ? part.info.slice(0, 60) + (part.info.length > 60 ? '…' : '') : 'Ask me about it', 44, 132, { size: 28, color: '#cfeffc', maxWidth: 690 });
+      roundRectPath(c, 8, 8, 752, 160, 40); c.fillStyle = 'rgba(30,18,6,0.78)'; c.fill();
+      c.strokeStyle = 'rgba(255,196,110,0.95)'; c.lineWidth = 4; c.stroke();
+      text(c, part.label || part.id, 44, 78, { size: 44, weight: 600, color: '#ffe3b3', maxWidth: 680 });
+      text(c, part.info ? part.info.slice(0, 60) + (part.info.length > 60 ? '…' : '') : 'Ask me about it', 44, 132, { size: 28, color: '#f4dcc0', maxWidth: 690 });
       L.userData.tex.needsUpdate = true;
     }
     L.visible = true;
   }
 
-  // ----- controls
-  setYaw(a) { this.yaw = a; this.bar.dirty = true; }
-  zoom(f) { this.size = Math.max(0.4, Math.min(2.6, this.size * f)); }
-  explode(on) { this.explodeT = on; this.bar.dirty = true; }
-  select(id) {
-    this.selected = id === this.selected ? null : id;
-    for (const m of this.parts) { const on = m.userData.part.id === this.selected ? 1 : 0; m.material.uniforms.uSel.value = on; m.userData.edges.material.uniforms.uSel.value = on; }
-    this.bar.dirty = true;
-    return this.selected ? this.parts.find((m) => m.userData.part.id === this.selected).userData.part : null;
+  /** The specs card beside the hologram: its name and key numbers, like a data sheet. */
+  makeSpecs() {
+    const cv = document.createElement('canvas'); cv.width = 640; cv.height = 720;
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 720 / 640), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, opacity: 0 }));
+    m.userData = { cv, tex }; m.renderOrder = 7; m.visible = false;
+    return m;
   }
-  selectedPart() { return this.selected ? this.spec.parts.find((p) => p.id === this.selected) : null; }
+  drawSpecs() {
+    const { cv, tex } = this.specsCard.userData, c = cv.getContext('2d');
+    c.clearRect(0, 0, 640, 720);
+    roundRectPath(c, 6, 6, 628, 708, 44);
+    const g = c.createLinearGradient(0, 0, 0, 720); g.addColorStop(0, 'rgba(48,32,14,0.74)'); g.addColorStop(1, 'rgba(24,16,8,0.62)');
+    c.fillStyle = g; c.fill(); c.strokeStyle = 'rgba(255,196,110,0.85)'; c.lineWidth = 3; c.stroke();
+    text(c, 'SPECS', 48, 70, { size: 24, weight: 700, color: '#ffc46e', spacing: 5 });
+    text(c, this.spec.name, 48, 122, { size: 38, weight: 600, color: '#fff1dc', maxWidth: 550 });
+    c.strokeStyle = 'rgba(255,196,110,0.35)'; c.lineWidth = 2; c.beginPath(); c.moveTo(48, 150); c.lineTo(592, 150); c.stroke();
+    const facts = (this.spec.facts || []).slice(0, 7);
+    let y = 200;
+    if (!facts.length) text(c, 'Ask me about it.', 48, y, { size: 24, color: '#f4dcc0', maxWidth: 550 });
+    for (const f of facts) {
+      const [k, ...rest] = String(f).split(/:\s+/);
+      if (rest.length && k.length < 26) {
+        text(c, k.toUpperCase(), 48, y, { size: 18, weight: 700, color: '#ffb44d', spacing: 1.5 });
+        y = wrap(c, rest.join(': '), 48, y + 32, 550, 26, '#fff1dc') + 24;
+      } else y = wrap(c, '• ' + f, 48, y, 550, 25, '#fff1dc') + 22;
+      if (y > 680) break;
+    }
+    tex.needsUpdate = true;
+  }
+
+  // ----- controls
+  setYaw(a) { this.yaw = a; }
+  zoom(f) { this.size = Math.max(0.4, Math.min(this.kind === 'globe' ? 2.4 : 2.6, this.size * f)); }
+  explode(on) { this.explodeT = on; }
+  select(id, keep = false) {
+    if (!keep) this.selected = id === this.selected ? null : id;
+    for (const g of this.parts) if (g.userData.u) g.userData.u.uSel.value = g.userData.part.id === this.selected ? 1 : 0;
+    return this.selectedPart();
+  }
+  selectedPart() { return this.selected ? (this.spec.parts || []).find((p) => p.id === this.selected) || null : null; }
   setHovered(id) {
     if (id === this.hovered) return;
     this.hovered = id;
-    for (const m of this.parts) m.material.uniforms.uHover.value = m.userData.part.id === id ? 1 : 0;
+    for (const g of this.parts) if (g.userData.u) g.userData.u.uHover.value = g.userData.part.id === id ? 1 : 0;
   }
+  groupOf(id) { return this.parts.find((g) => g.userData.part.id === id) || null; }
 
-  /** What a ray from your hand or the mouse touches: the bar (handled as a panel) or a part of the model. */
+  /** What a ray from your hand or the mouse touches. */
   hitTest(raycaster) {
-    const hit = raycaster.intersectObjects(this.parts, false).find((h) => h.object.material.uniforms.uReveal.value > 0.2);
+    if (!this.revealed() && this.kind !== 'globe') return null;
+    const hit = raycaster.intersectObjects(this.hits, false)[0];
     return hit ? { holo: this, part: hit.object.userData.part, point: hit.point, distance: hit.distance } : null;
   }
 
-  update(dt, time) {
-    this.shared.uTime.value = time;
-    if (this.shared.uReveal.value < 1.05) this.shared.uReveal.value = Math.min(1.05, this.shared.uReveal.value + dt * 0.62);
+  update(dt, time, pixel) {
+    const S = this.shared, ease = (r) => 1 - Math.exp(-dt * r);
+    S.uTime.value = time; if (pixel) S.uPixel.value = pixel;
+    if (S.uReveal.value < 1.05) S.uReveal.value = Math.min(1.05, S.uReveal.value + dt * 0.55);
+    S.uTrue.value += (this.trueColor - S.uTrue.value) * ease(5);
+    S.uDots.value += (1 - 0.88 * this.wire - S.uDots.value) * ease(6);
+    S.uLines.value += (0.3 + 0.7 * this.wire - S.uLines.value) * ease(6);
+    S.uBright.value += (this.bright - S.uBright.value) * ease(8);
+    S.uDot.value = 0.0042 * this.dot;
     if (this.autoSpin) this.yaw = (this.yaw + dt * 0.25) % (Math.PI * 2);
     let d = this.yaw - this.yawShown; d = Math.atan2(Math.sin(d), Math.cos(d));
-    this.yawShown += d * (1 - Math.exp(-dt * 8));
-    this.turn.rotation.y = this.yawShown;
-    this.sizeShown += (this.size - this.sizeShown) * (1 - Math.exp(-dt * 6));
+    this.yawShown += d * ease(6);
+    // the Earth spins about its own axis (so your pin can face you, tipped to your latitude); anything else turns on its base
+    if (this.globe) { this.turn.rotation.y = 0; this.globe.grp.rotation.y = this.yawShown; } else this.turn.rotation.y = this.yawShown;
+    this.tilt.rotation.x += (this.tiltT - this.tilt.rotation.x) * ease(4);
+    this.sizeShown += (this.size - this.sizeShown) * ease(6);
     this.turn.scale.setScalar(this.height * this.sizeShown);
     this.projector.scale.set(this.height * Math.max(0.6, this.sizeShown) * 0.9, this.height, this.height * Math.max(0.6, this.sizeShown) * 0.9);
-    this.explodeV += (this.explodeT - this.explodeV) * (1 - Math.exp(-dt * 5));
-    for (const m of this.parts) m.position.copy(m.userData.home).addScaledVector(m.userData.out, this.explodeV);
+    this.rings.forEach((r, i) => { r.material.opacity = (this.active ? [0.95, 0.6, 0.4] : [0.45, 0.25, 0.15])[i]; });
+    this.explodeV += (this.explodeT - this.explodeV) * ease(5);
+    for (const g of this.parts) if (!g.userData.dragging) g.position.copy(g.userData.home).addScaledVector(g.userData.out, this.explodeV);
     const mp = this.motes.geometry.attributes.position;
     for (let i = 0; i < mp.count; i++) { let y = mp.getY(i) + dt * 0.12; if (y > 1) y = 0; mp.setY(i, y); }
     mp.needsUpdate = true;
+    if (this.globe) {
+      const f = (time * 0.9) % 1; this.globe.ring.scale.setScalar(1 + f * 2.2); this.globe.ring.material.opacity = 1 - f;
+    }
     this.root.updateMatrixWorld(true);
-    // the reveal runs over the model's height in "turn" space (0 at the projector, ~1.04 at the top)
-    this.shared.uHostInv.value.copy(this.turn.matrixWorld).invert();
-    const part = this.selectedPart() || (this.hovered && this.spec.parts.find((p) => p.id === this.hovered));
-    if (part) {
-      const m = this.parts.find((x) => x.userData.part.id === part.id);
-      _box.setFromObject(m); _box.getCenter(_c); this.turn.worldToLocal(_c);
+    S.uHostInv.value.copy(this.turn.matrixWorld).invert();
+    // the name of the part you're pointing at or picked
+    const part = this.selectedPart() || (this.hovered && (this.spec.parts || []).find((p) => p.id === this.hovered));
+    const grp = part && (part.id === 'you' && this.globe ? this.globe.pin : this.groupOf(part.id));
+    if (grp) {
+      _box.setFromObject(grp); _box.getCenter(_c); this.turn.worldToLocal(_c);
       this.label.position.set(_c.x + 0.32, Math.min(1.1, _c.y + 0.05), _c.z);
       this.label.scale.set(0.5, 0.5 / 3, 1);
       this.showLabel(part);
     } else this.label.visible = false;
-    if (this.bar.dirty) this.bar.redraw();
+    // the specs card, to the right of the hologram, facing you
+    const sc = this.specsCard, want = this.specsOn ? 1 : 0;
+    sc.material.opacity += (want - sc.material.opacity) * ease(8);
+    sc.visible = sc.material.opacity > 0.02;
+    if (sc.visible) {
+      const key = this.spec.name + '|' + (this.spec.facts || []).join('|');
+      if (key !== this.specsKey) { this.specsKey = key; this.drawSpecs(); }
+      sc.scale.setScalar(this.height * 0.62);
+      sc.position.set(this.height * (0.42 * Math.max(0.8, this.sizeShown) + 0.36), this.height * 0.6, 0.02);
+    }
   }
 
   dispose() {
     this.root.removeFromParent();
-    this.root.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } });
+    this.root.traverse((o) => { o.geometry?.dispose(); if (o.material && o.material !== HIT_MAT) { o.material.map?.dispose(); o.material.dispose(); } });
   }
+}
+
+function wrap(c, s, x, y, w, size, color) {
+  c.font = `400 ${size}px Inter, system-ui, sans-serif`;
+  const words = String(s).split(/\s+/); let line = '';
+  for (const wd of words) {
+    const t = line ? line + ' ' + wd : wd;
+    if (c.measureText(t).width > w && line) { text(c, line, x, y, { size, color }); y += size * 1.35; line = wd; } else line = t;
+  }
+  if (line) { text(c, line, x, y, { size, color }); y += size * 1.35; }
+  return y - size * 1.35 + size;
 }
 
 /** Two holograms become one project: the second stands next to the first, at the same scale. */
 export function mergeSpecs(a, b) {
   const box = (s) => { let x0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of s.parts) { const [x = 0, y = 0] = p.pos || [], [sx = 1, sy = 1] = p.size || []; x0 = Math.min(x0, x - sx / 2); x1 = Math.max(x1, x + sx / 2); y1 = Math.max(y1, y + sy / 2); } return { x0, x1, h: y1 }; };
   const A = box(a), B = box(b);
-  const k = A.h / Math.max(B.h, 1e-6) * 0.6; // the newcomer at 60% of the first one's height, so both read well
+  const k = A.h / Math.max(B.h, 1e-6) * 0.6;
   const shift = A.x1 - B.x0 * k + (A.x1 - A.x0) * 0.25;
   const parts = [...a.parts, ...b.parts.map((p) => ({ ...p, id: 'b-' + p.id, size: (p.size || [1, 1, 1]).map((v) => v * k), pos: [((p.pos || [])[0] || 0) * k + shift, ((p.pos || [])[1] || 0) * k, ((p.pos || [])[2] || 0) * k] }))];
-  return { name: `${a.name} + ${b.name}`, kind: 'idea', parts, facts: [...(a.facts || []), ...(b.facts || [])], notes: [a.notes, b.notes].filter(Boolean).join('\n') };
+  return { name: `${a.name} + ${b.name}`, kind: 'idea', parts, facts: [...(a.facts || []), ...(b.facts || [])].slice(0, 7), notes: [a.notes, b.notes].filter(Boolean).join('\n') };
 }
