@@ -117,6 +117,13 @@ export async function turnOff() {
 
 export function forget() { store(null); }
 
+/** Just your number, for now (from a setup link): the rest is asked when you set up the calls. */
+export function saveNumber(to) {
+  const t = phone(to); if (!t) return false;
+  store({ ...(config() || { repo: repoGuess(), on: false }), to: t });
+  return true;
+}
+
 /** Start: keep GitHub up to date as the calendar changes (and once a day, so tomorrow's plans are always there). */
 export function init() {
   on('calendar', soon);
