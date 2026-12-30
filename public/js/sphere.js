@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 const VERT = /* glsl */ `
-uniform float uTime, uLevel, uListen, uThink, uSpeak, uSleep, uHover, uGaze, uPixel, uSize, uWave;
+uniform float uTime, uLevel, uListen, uThink, uSpeak, uSleep, uHover, uGaze, uPixel, uSize, uWave, uWake;
 uniform vec4 uHand0, uHand1, uPoint;
 uniform vec3 uView;
 attribute vec4 aRand;
@@ -33,6 +33,41 @@ float snoise(vec3 v){
   return 42.*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
 }
 mat3 rotY(float a){float c=cos(a),s=sin(a);return mat3(c,0.,-s,0.,1.,0.,s,0.,c);}
+mat3 rotX(float a){float c=cos(a),s=sin(a);return mat3(1.,0.,0.,0.,c,s,0.,-s,c);}
+mat3 rotZ(float a){float c=cos(a),s=sin(a);return mat3(c,s,0.,-s,c,0.,0.,0.,1.);}
+// asleep: a heartbeat every 3.2 s (lub-dub)
+float beatAt(float x){ return exp(-pow((x - 0.05) * 22.0, 2.0)) + 0.6 * exp(-pow((x - 0.17) * 22.0, 2.0)); }
+
+// Where each particle goes while BYTESTEIN sleeps: a small beating core, two spiral arms orbiting it, and two crossing rings.
+// d.w: how brightly it glows there.
+vec4 dormant(vec3 pos, vec4 rnd, float kind, float T){
+  float x = fract(T / 3.2), beat = beatAt(x);
+  float g = rnd.y;
+  vec3 d; float glow;
+  if (kind > 1.5 || g < 0.24) { // the core: a dense little star that beats
+    float rc = 0.10 + 0.13 * pow(rnd.x, 0.7);
+    d = normalize(pos + 1e-4) * rc * (1.0 + 0.32 * beat) + 0.012 * vec3(sin(T * 2.1 + rnd.z * 40.0), cos(T * 1.7 + rnd.w * 40.0), sin(T * 1.3 + rnd.x * 40.0));
+    glow = 0.85 + 0.9 * beat;
+  } else if (g < 0.86) { // two spiral arms, inner particles orbiting faster
+    float rad = 0.34 + 1.12 * pow(fract(rnd.x * 3.7 + rnd.w), 0.85);
+    float arm = step(0.5, fract(rnd.z * 5.3));
+    float spread = (fract(rnd.z * 17.0) - 0.5) * (0.55 + 0.5 * rad) + (fract(rnd.w * 29.0) - 0.5) * 0.25;
+    float ang = arm * 3.14159 + 2.6 * log(rad / 0.34) + spread + T * 0.32 / pow(rad, 1.5);
+    float h = (fract(rnd.w * 13.0) - 0.5) * 0.06 * rad;
+    d = rotZ(0.16) * rotX(0.52) * vec3(cos(ang) * rad, h, sin(ang) * rad);
+    // each heartbeat sends a ring of light out through the arms
+    float front = x * 2.4;
+    glow = 0.32 + 0.5 * smoothstep(1.5, 0.3, rad) + 1.4 * exp(-pow((rad - front) * 6.0, 2.0)) * (1.0 - x);
+  } else { // two thin rings, crossing, slowly turning opposite ways
+    float w = step(0.93, g);
+    float rad = mix(1.02, 1.24, w);
+    float ang = rnd.w * 6.2831 + T * mix(0.16, -0.22, w);
+    vec3 q = vec3(cos(ang) * rad, 0.0, sin(ang) * rad);
+    d = w > 0.5 ? rotZ(0.85) * rotX(1.15) * q : rotZ(-0.55) * rotX(0.35) * q;
+    glow = 0.42 + 0.35 * sin(ang * 3.0 - T * 1.5);
+  }
+  return vec4(d, glow);
+}
 
 void main(){
   vec3 p = position;
@@ -49,9 +84,17 @@ void main(){
   // the waves of the picture: soft folds that roll over the surface, and fine ripples that run along them
   float fold = snoise(p * 1.25 + vec3(t * 0.18, t * 0.11, 0.0));
   r += uWave * (0.05 * fold + 0.02 * sin(p.y * 13.0 + fold * 4.0 + t * 0.9) + 0.012 * snoise(p * 5.0 + t * 0.6));
-  // sleep: contract
-  r *= 1.0 - 0.12 * uSleep;
+  // waking up: a shockwave of light rolls down over the sphere
+  float wakeFront = 1.25 - 2.6 * (1.0 - uWake);
+  float shock = uWake * exp(-pow((normalize(p).y - wakeFront) * 5.0, 2.0));
+  r += shock * 0.16 + uWake * 0.05;
   p *= r * (aKind > 1.5 ? 0.55 + 0.4 * aRand.w : 1.0);
+  // asleep: the sphere comes apart into the dormant galaxy, each particle in its own time
+  vec4 dm = dormant(position, aRand, aKind, uTime);
+  float lag = aRand.z * 0.45;
+  float s = smoothstep(lag, lag + 0.55, uSleep);
+  s = s * s * (3.0 - 2.0 * s);
+  p = mix(p, dm.xyz, s);
   // thinking: latitude-dependent swirl
   p = rotY(uThink * (0.6 * sin(t * 1.3 + p.y * 3.0))) * p;
   // hands & pointer push particles away
@@ -69,8 +112,10 @@ void main(){
   vFacing = facing;
   float tw = 0.86 + 0.14 * sin(t * (1.0 + aRand.y * 2.0) + aRand.z * 6.2831);
   float energy = 0.55 + 0.22 * uWave + 0.25 * uListen + 0.6 * uSpeak * uLevel + 0.25 * uThink + 0.25 * uHover + 0.2 * uGaze;
-  vAlpha = tw * energy * (0.16 + 0.84 * smoothstep(-0.35, 0.75, facing)) * (1.0 - 0.6 * uSleep) * (aKind > 1.5 ? 0.45 : 1.0);
-  float size = uSize * (0.85 + aRand.x * 0.3) * (aKind > 1.5 ? 0.7 : 1.0);
+  float awakeA = tw * energy * (0.16 + 0.84 * smoothstep(-0.35, 0.75, facing)) * (aKind > 1.5 ? 0.45 : 1.0);
+  float asleepA = (0.8 + 0.2 * sin(uTime * (0.7 + aRand.y) + aRand.z * 6.2831)) * dm.w * 0.62;
+  vAlpha = mix(awakeA, asleepA, s) + shock * 1.6;
+  float size = uSize * (0.85 + aRand.x * 0.3) * (aKind > 1.5 ? 0.7 : 1.0) * (1.0 - 0.25 * s) * (1.0 + 0.6 * shock);
   gl_PointSize = size * uPixel / -mv.z;
 }`;
 
@@ -124,7 +169,7 @@ export class ParticleSphere {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
     this.uniforms = {
       uTime: { value: 0 }, uLevel: { value: 0 }, uListen: { value: 0 }, uThink: { value: 0 }, uSpeak: { value: 0 }, uSleep: { value: 0 },
-      uHover: { value: 0 }, uGaze: { value: 0 }, uPixel: { value: 1 }, uSize: { value: 0.015 }, uWave: { value: 1 },
+      uHover: { value: 0 }, uGaze: { value: 0 }, uPixel: { value: 1 }, uSize: { value: 0.015 }, uWave: { value: 1 }, uWake: { value: 0 },
       uHand0: { value: new THREE.Vector4() }, uHand1: { value: new THREE.Vector4() }, uPoint: { value: new THREE.Vector4() },
       uView: { value: new THREE.Vector3(0, 0, 1) },
       uColor: { value: new THREE.Color('#cfd6e0') }, uCore: { value: new THREE.Color('#ffffff') }, uLight: { value: 0 }, uOpacity: { value: 1 },
@@ -181,7 +226,9 @@ export class ParticleSphere {
     T.listen = s === 'listening' || s === 'hearing' ? 1 : 0;
     T.think = s === 'thinking' ? 1 : 0;
     T.speak = s === 'speaking' ? 1 : 0;
-    T.sleep = s === 'sleep' ? 1 : 0;
+    const sleep = s === 'sleep' ? 1 : 0;
+    if (T.sleep && !sleep) this.waking = true; // "Good morning": the shockwave
+    T.sleep = sleep;
   }
 
   /** level: 0..1 audio level, camera: THREE.Camera, hands: [{pos: Vector3 world, strength}] */
@@ -191,7 +238,13 @@ export class ParticleSphere {
     U.uListen.value += (T.listen - U.uListen.value) * k;
     U.uThink.value += (T.think - U.uThink.value) * k;
     U.uSpeak.value += (T.speak - U.uSpeak.value) * k;
-    U.uSleep.value += (T.sleep - U.uSleep.value) * k * 0.5;
+    // falling asleep takes a slow 3 s; waking is quicker, with a flash
+    U.uSleep.value += (T.sleep - U.uSleep.value) * (1 - Math.exp(-dt * (T.sleep ? 0.9 : 1.8)));
+    if (this.waking) { U.uWake.value = 1; this.waking = false; }
+    U.uWake.value = Math.max(0, U.uWake.value - dt / 1.6);
+    // the halo beats with the core while asleep
+    const x = (time / 3.2) % 1, beat = Math.exp(-(((x - 0.05) * 22) ** 2)) + 0.6 * Math.exp(-(((x - 0.17) * 22) ** 2));
+    this.halo.scale.setScalar(3.1 - 0.9 * U.uSleep.value + 0.35 * U.uSleep.value * beat + 0.6 * U.uWake.value);
     U.uHover.value += (T.hover - U.uHover.value) * k;
     U.uGaze.value += (T.gaze - U.uGaze.value) * k;
     U.uWave.value += (T.wave - U.uWave.value) * k * 0.5;
