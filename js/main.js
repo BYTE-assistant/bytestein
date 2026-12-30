@@ -353,6 +353,7 @@ function start() {
       projects,
       designs: () => consoleBar.h.designs(),
       earth: () => earthSpec(youAre()),
+    setLifeSize: (h, m) => holo.setLifeSize(h, m),
       you: () => youAre(),
       console: consoleBar,
     },
