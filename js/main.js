@@ -363,7 +363,9 @@ function start() {
   calls.init(); // phone call reminders: keep GitHub up to date with your plans
   { const pend = sessionStorage.getItem('bytestein.calls.pending'); // from a setup link
     if (pend) { sessionStorage.removeItem('bytestein.calls.pending');
-      calls.setup(JSON.parse(pend)).then(() => assistant.caption('Phone call reminders are on. Say “test call” and I will ring you.')).catch((e) => assistant.caption('Phone calls: ' + e.message)); } }
+      const pc = JSON.parse(pend);
+      if (!pc.gh) { if (calls.saveNumber(pc.to)) assistant.caption(`Saved your number, ${pc.to}. It's ready for phone calls.`); }
+      else calls.setup(pc).then(() => assistant.caption('Phone call reminders are on. Say “test call” and I will ring you.')).catch((e) => assistant.caption('Phone calls: ' + e.message)); } }
 
   layout();
   applyTheme();
