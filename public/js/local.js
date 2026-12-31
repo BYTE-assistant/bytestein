@@ -245,7 +245,7 @@ export const geminiProblem = () => load(GEMINI_ERR, null);
 /** Looking things up: Wikipedia's free search (Google Search isn't part of Gemini's free plan). */
 async function webSearch(query, ctx) {
   // Wikipedia asks browser apps to name themselves in Api-User-Agent (allowed by its CORS rules)
-  const api = (q) => fetch(`${WIKI}/w/api.php?format=json&formatversion=2&origin=*&${q}`, { headers: { 'Api-User-Agent': 'BYTESTEIN/1.0 (personal headset assistant)' } }).then((r) => { if (!r.ok) throw new Error('Wikipedia ' + r.status); return r.json(); });
+  const api = (q) => wikiApi(q); // one request at a time, retried when Wikipedia is busy
   try {
     const hits = (await api(`action=query&list=search&srlimit=4&srsearch=${encodeURIComponent(query)}`)).query?.search || [];
     if (!hits.length) return { findings: `Wikipedia has no article matching "${query}".`, sources: [] };
@@ -1014,3 +1014,106 @@ export async function shopSheet({ name, list, budget }) {
 }
 /** Save something BYTESTEIN made into one of the folders. */
 export async function saveMade(folder, name, ext, blob, extra = {}) { const path = await uniquePath(folder, name, ext); return putFile(path, blob, { title: name, ...extra }); }
+
+// ------------------------------------------------------------------ research reports, stories, conversation → slides
+/** Wikipedia, politely: one request at a time, and a pause when it says it's busy (it limits fast callers). */
+let wikiQueue = Promise.resolve();
+const wikiApi = (q) => (wikiQueue = wikiQueue.catch(() => {}).then(async () => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let r;
+    try { r = await fetch(`${WIKI}/w/api.php?format=json&formatversion=2&origin=*&maxlag=5&${q}`, { headers: { 'Api-User-Agent': 'BYTESTEIN/1.0 (personal headset assistant)' } }); }
+    catch { await new Promise((ok) => setTimeout(ok, 2500 * (attempt + 1))); continue; } // a "busy" answer often arrives as a network error in the browser
+    if (r.ok) { const j = await r.json(); if (j.error?.code !== 'maxlag') return j; }
+    if (r.status !== 429 && r.ok === false && r.status < 500) throw new Error('Wikipedia ' + r.status);
+    await new Promise((ok) => setTimeout(ok, Math.min(8, +r.headers.get('retry-after') || 2 * (attempt + 1)) * 1000));
+  }
+  throw new Error('Wikipedia is busy');
+}));
+/** Whole Wikipedia articles for several searches: the sources a report may use, and nothing else. */
+async function gatherSources(queries, { max = 8, chars = 7000 } = {}) {
+  const titles = []; let failed = 0;
+  for (const q of queries.slice(0, 4)) {
+    try { for (const h of ((await wikiApi(`action=query&list=search&srlimit=3&srsearch=${encodeURIComponent(q)}`)).query?.search || []).slice(0, 2)) if (!titles.includes(h.title)) titles.push(h.title); }
+    catch { failed++; if (!titles.length) break; /* Wikipedia refusing outright: don't keep the user waiting */ }
+  }
+  if (!titles.length && failed) throw new LocalError(503, `Wikipedia isn't answering just now, ${title()}, and I won't write it from memory. Try again in a minute.`);
+  const out = [];
+  await Promise.all(titles.slice(0, max).map(async (t, i) => {
+    try {
+      const p = (await wikiApi(`action=query&prop=extracts|info&inprop=url&explaintext=1&redirects=1&titles=${encodeURIComponent(t)}`)).query?.pages?.[0];
+      if (p?.extract && p.extract.length > 400) out[i] = { title: p.title, url: p.fullurl || `${WIKI}/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`, text: p.extract.replace(/\n{2,}/g, '\n').slice(0, chars) };
+    } catch { /* skip */ }
+  }));
+  return out.filter(Boolean);
+}
+/** Keep only citations that point at a real source; renumber nothing (numbers match the source list). */
+const citeCheck = (s, n) => String(s || '').replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (m, list) => { const ok = list.split(',').map((x) => +x.trim()).filter((x) => x >= 1 && x <= n); return ok.length ? `[${ok.join(', ')}]` : ''; });
+
+/** A research report: searches planned by Gemini, whole articles read, every fact cited, saved as Word. */
+export async function researchReport({ topic, progress }) {
+  progress?.('Planning the searches…');
+  const plan = await geminiJson('Plan encyclopedia searches for a research report. Answer ONLY with JSON: {"title":"report title","queries":["3 to 5 short Wikipedia search queries covering the topic from different sides"]}', topic, 800);
+  const queries = (Array.isArray(plan.queries) ? plan.queries : [topic]).slice(0, 5).map(String);
+  progress?.(`Reading sources for “${queries[0]}”…`);
+  const src = await gatherSources([topic, ...queries]);
+  if (!src.length) throw new LocalError(502, `I couldn't find sources on that, ${title()}.`);
+  progress?.(`Writing from ${src.length} sources…`);
+  const j = await geminiJson(`Write a research report using ONLY the numbered sources given. Every factual sentence ends with its citation like [2] or [1, 3]. Use nothing from memory. Where sources disagree or a source is thin, say so plainly. Answer ONLY with JSON:
+{"title":"...","summary":"3 spoken sentences, no citations, no lists","sections":[{"heading":"...","paragraphs":["... [1]"],"bullets":["optional ... [2]"]}],"comparison":"one paragraph on how the sources agree or differ, cited","limits":"one sentence on what the sources don't cover or how current they are"}
+4 to 7 sections. Clear, readable, no filler.`, `Topic: ${topic}\n\n${src.map((s, i) => `[${i + 1}] ${s.title} — ${s.url}\n${s.text}`).join('\n\n')}`, 9000);
+  const n = src.length, fix = (x) => citeCheck(x, n);
+  const sections = (Array.isArray(j.sections) ? j.sections : []).slice(0, 9).map((s) => ({ heading: String(s.heading || ''), paragraphs: (s.paragraphs || []).map(fix), bullets: (s.bullets || []).map(fix) }));
+  if (j.comparison) sections.push({ heading: 'How the sources compare', paragraphs: [fix(j.comparison)] });
+  sections.push({ heading: 'Sources', numbered: src.map((s) => `${s.title} (Wikipedia) — ${s.url}`), paragraphs: j.limits ? [String(j.limits)] : [] });
+  const name = String(j.title || plan.title || topic).slice(0, 80);
+  const { blob, extra } = await makeFile('docx', { title: name, subtitle: 'Research report', doc_type: 'report', sections });
+  const file = await saveMade('Documents', name, 'docx', blob, { outline: extra?.outline || '' });
+  memory.add(`Created research report "${name}" at ${file.path}`, 'file');
+  return { file, title: name, summary: String(j.summary || ''), sources: src.map(({ title: t, url }) => ({ title: t, url })) };
+}
+
+/** A story to be told aloud. A true story is written only from Wikipedia sources and says so. */
+export async function writeStory({ request }) {
+  const real = /\b(?:true|real|history|historical|biography|life of|how .+ (?:began|started|happened|was (?:built|made|invented|discovered))|story of (?:the )?(?:battle|war|discovery|invention|revolution))\b/i.test(request);
+  let src = [];
+  if (real) {
+    const subject = request.replace(/^(?:hey |ok )?byte(?:stein)?,?\s*/i, '').replace(/^(?:please )?(?:tell|read|give)(?: me| us)? (?:a |the )?(?:true |real )?story (?:of|about) /i, '').replace(/^how /i, '');
+    src = await gatherSources([subject], { max: 3, chars: 6000 });
+    if (!src.length) throw new LocalError(404, `I couldn't find sources for that true story, ${title()}, and I won't tell it from memory. Try naming it differently, or ask for a made-up story.`);
+  }
+  const j = await geminiJson(`You are BYTESTEIN telling a story aloud to Mahdi. Answer ONLY with JSON: {"title":"...","parts":["paragraph", ...],"scenes":["3 short visual descriptions of key moments, for illustrations"]}
+5 to 9 paragraphs of 2 to 5 sentences, vivid, warm and easy to listen to; no markdown, no lists.${src.length ? ' This is a TRUE story: use ONLY facts from the sources given; invent no events, dates, names or quotes; where details are unknown, say so in the telling.' : ' It is fiction unless he asked otherwise.'}`, `${request}${src.length ? `\n\nSources:\n${src.map((s, i) => `[${i + 1}] ${s.title}\n${s.text}`).join('\n\n')}` : ''}`, 6000);
+  const parts = (Array.isArray(j.parts) ? j.parts : []).map(String).filter(Boolean).slice(0, 12);
+  if (!parts.length) throw new LocalError(502, `The story didn't come out, ${title()}. Ask me again.`);
+  const name = String(j.title || 'A story').slice(0, 80);
+  const sections = [{ paragraphs: parts }];
+  if (src.length) sections.push({ heading: 'Based on', numbered: src.map((s) => `${s.title} (Wikipedia) — ${s.url}`) });
+  const { blob } = await makeFile('docx', { title: name, subtitle: src.length ? 'A true story, told from the sources below' : 'A story by BYTESTEIN', doc_type: 'report', sections });
+  const file = await saveMade('Documents', name, 'docx', blob, { outline: parts[0].slice(0, 200) });
+  return { title: name, parts, scenes: (j.scenes || []).map(String).slice(0, 4), file, sources: src.map(({ title: t, url }) => ({ title: t, url })), real: !!src.length };
+}
+/** Pictures for a story, made one by one; each is labelled as an AI illustration. */
+export async function illustrateStory(story, progress) {
+  const made = [];
+  for (const [i, scene] of story.scenes.entries()) {
+    progress?.(`Illustration ${i + 1} of ${story.scenes.length}…`);
+    const ctx = { files: [], actions: [] };
+    const r = await makeImage({ prompt: `Storybook illustration, warm painterly style: ${scene}${story.real ? '. An artistic illustration, not a photograph.' : ''}`, title: `${story.title} ${i + 1}` }, ctx);
+    if (r.error) { if (!made.length) throw new LocalError(503, r.error.replace(/Tell the user to /, 'Please ')); break; }
+    made.push({ path: r.path, scene });
+  }
+  return made;
+}
+
+/** The conversation so far, made into a presentation (only what was said). */
+export async function conversationSlides({ log, request }) {
+  const tool = BRAIN.tools.find((t) => t.function.name === 'create_presentation')?.function;
+  const talk = log.map((l) => `${l.role === 'user' ? 'Mahdi' : 'BYTESTEIN'}: ${l.text}`).join('\n').slice(-30000);
+  const spec = await geminiJson(`Turn this conversation into a presentation. Use ONLY what was said in it: no new facts, and no figures that weren't said. Group it by topic, with a title slide, the main points, decisions and next steps. Answer ONLY with JSON for this function's arguments:\n${JSON.stringify(tool?.parameters || {})}`, `${request ? `What he asked for: ${request}\n\n` : ''}Conversation:\n${talk}`, 9000);
+  if (!Array.isArray(spec.slides) || !spec.slides.length) throw new LocalError(502, `I couldn't shape that into slides, ${title()}.`);
+  spec.slides = spec.slides.filter((s) => !['chart', 'stats'].includes(s?.layout) || figuresFromUser([s], talk)); // charts only from numbers actually said
+  const ctx = { files: [], actions: [], searched: false, userText: talk };
+  const r = await runTool('create_presentation', spec, ctx);
+  if (r.error || typeof r === 'string') throw new LocalError(502, typeof r === 'string' ? r : r.error);
+  return r;
+}
