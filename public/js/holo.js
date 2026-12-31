@@ -6,6 +6,7 @@
 // The console under it (console.js) and your hands (holostage.js) control it.
 import * as THREE from 'three';
 import { cutPerson } from './cutout.js';
+import { prefs } from './state.js';
 import { detectPose, bodyDots } from './body3d.js';
 import { roundRectPath, text } from './glass.js';
 import { landTexture, latLonToVec } from './globe.js';
@@ -257,7 +258,7 @@ export class Hologram {
     };
     this.yaw = 0.6; this.yawShown = 0.6; this.tiltT = 0; this.size = 1; this.sizeShown = 0; this.explodeT = 0; this.explodeV = 0;
     this.autoSpin = true; this.selected = null; this.hovered = null; this.saved = false;
-    this.trueColor = 0; this.wire = 0; this.bright = 1; this.dot = 1; this.specsOn = false; this.editing = false;
+    this.trueColor = prefs.holoColour ? 1 : 0; this.wire = 0; this.bright = 1; this.dot = 1; this.specsOn = false; this.editing = false;
     this.buildProjector();
     this.label = this.makeLabel();
     this.turn.add(this.label);

@@ -273,6 +273,15 @@ export class Assistant {
     }
     if (/^(?:show|give|bring up|open|get|display|project)(?: me)?(?: the| a)? (?:holographic )?(?:globe|earth|world|planet(?: earth)?)(?: hologram)?$|^(?:the )?globe$|^where am i on the (?:globe|earth|map of the world)$/.test(c)) { this.caption(command, 'user'); await this.showGlobe(); return true; }
     if (/^(?:3d spawn|spawn (?:a |something|an? (?:new )?(?:hologram|design|model))|build (?:me )?something|new design)$/.test(c)) { this.caption(command, 'user'); await this.spawn3D(); return true; }
+    // the saved option: every hologram in colour (or orange) from now on
+    const always = /\b(?:always|from now on|by default|every (?:hologram|time)|all (?:the )?holograms?)\b/.test(c);
+    if (always && /\bcolou?r|\borange\b/.test(c)) {
+      this.caption(command, 'user');
+      const on = !/\b(?:orange|hologram colou?rs?|no colou?r|without colou?r|stop)\b/.test(c);
+      savePrefs({ holoColour: on }); this.ui.holo.all?.().forEach((x) => { if (x.kind !== 'globe') x.trueColor = on ? 1 : 0; });
+      await say(on ? `Done, ${this.title}. Holograms will appear in their true colours from now on.` : `Done, ${this.title}. Holograms will glow orange again from now on.`);
+      return true;
+    }
     const h = H.active();
     if (!h) return false;
     // ---- with a hologram up
