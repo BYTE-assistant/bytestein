@@ -320,6 +320,14 @@ function start() {
     openWindow: (v) => openWindow(v),
     clock: () => wall().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone() }),
     battery: () => (state.battery && !state.battery.unsupported ? state.battery : null),
+    recenter: () => recenter(),
+    closeHolo: () => { if (holo.active) holo.close(holo.active); },
+    theme: () => state.effectiveTheme,
+    toggleTheme: () => { savePrefs({ theme: state.effectiveTheme === 'light' ? 'dark' : 'light' }); applyTheme(); },
+    vol: () => (typeof prefs.musicVolume === 'number' ? prefs.musicVolume : 70) / 100,
+    setVol: (v) => { const now = typeof prefs.musicVolume === 'number' ? prefs.musicVolume : 70; music.changeVolume(Math.round(Math.max(0.05, v) * 100) - now); },
+    voiceVol: () => (typeof prefs.voiceVolume === 'number' ? prefs.voiceVolume : 1),
+    setVoiceVol: (v) => { savePrefs({ voiceVolume: Math.round(Math.max(0.1, v) * 100) / 100 }); },
   });
   dash.add(consoleBar.mesh);
   muteBtn = new MuteButton({ mic: () => ({ muted: !!prefs.micMuted }), toggleMic: () => consoleBar.h.toggleMic() });
