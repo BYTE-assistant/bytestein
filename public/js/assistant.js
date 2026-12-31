@@ -464,6 +464,12 @@ export class Assistant {
     if (/\b(?:smaller|zoom out|shrink)\b/.test(c)) { user(); lab().setMag(Math.max(1, lab().mag / 1.6)); await say(`Done, ${this.title}.`); return true; }
     const ws = lab().ws, mcu = ws.comps.find((x) => x.type in C.BOARDS_MCU);
     const after = async (prefix) => { lab().refresh(); const line = [prefix, this.labSummary(lab())].filter(Boolean).join(' '); await say(line); };
+    // what-if: try the change on a copy, simulate both, say what would be different; the bench stays as it is
+    const wi = c.match(/^(?:what (?:if|would happen if|happens if|about if)|suppose|imagine|let'?s say|hypothetically,?) (.+)$/);
+    if (wi && ws.comps.length) { user(); const orig = command.replace(/[.!?]+$/, '').match(/(?:what (?:if|would happen if|happens if|about if)|suppose|imagine|let'?s say|hypothetically,?) (.+)$/i); await this.labWhatIf(lab(), orig ? orig[1] : wi[1]); return true; }
+    if (this.pendingWhatIf && Date.now() - this.pendingWhatIf.at < 300000 && this.pendingWhatIf.lab === lab() && /^(?:do it|do that|apply (?:it|that|the change)|make (?:it|that|the) (?:change|so)|go ahead|yes,? (?:do it|apply it|change it)|use (?:it|that))$/.test(c)) {
+      user(); const P = this.pendingWhatIf; this.pendingWhatIf = null; Object.assign(ws, JSON.parse(JSON.stringify(P.copy))); await after(`Done, ${this.title}: ${P.what}.`); return true;
+    }
     // pins, by voice: quick and exact
     m = c.match(/^(?:turn|switch|set|put|make) (?:digital )?(?:pin )?d?(\d{1,2}) (?:to )?(on|off|high|low)$/);
     if (!m) { const m2 = c.match(/^(?:turn|switch) (on|off) (?:digital )?(?:pin )?d?(\d{1,2})$/); if (m2) m = [m2[0], m2[2], m2[1]]; }
@@ -663,6 +669,53 @@ export class Assistant {
     const off = lab.result.off?.comps[id];
     return `${what}: ${Math.abs(R.v).toFixed(2)} volts across it, ${spokenA(R.i)}, ${spokenW(R.p)}.` + (off && Math.abs(off.i - R.i) > 1e-4 ? ` When the pin is off, ${spokenA(off.i)}.` : '');
   }
+  /** "What if I use a 100 ohm resistor?" — simulated on a copy, compared with the bench as it is. */
+  async labWhatIf(lab, what) {
+    const C = this.ui.lab.circuit, ws = lab.ws, say = async (m) => { this.caption(m); await this.voice.speak(unitsSpoken(m)); };
+    const w = what.replace(/^(?:i |we )?(?:used?|put|swap(?:ped)?|change[ds]?|replace[ds]?|had|make|made)\b ?/, '').trim();
+    const copy = JSON.parse(JSON.stringify(ws)); let ops = null, label = what;
+    // quick and exact: a resistor value, an LED colour, a battery, removing a part
+    const res = ws.comps.filter((x) => x.type === 'resistor'), ledsNow = ws.comps.filter((x) => x.type === 'led');
+    const named = (re) => ws.comps.find((x) => new RegExp(`\\b${x.id.toLowerCase()}\\b`).test(what.toLowerCase()) && re.test(x.type));
+    let m = what.match(/(\d+(?:\.\d+)?) ?(k|kilo|m|mega)?(?:ohms?|Ω| ohm)|(\d+(?:\.\d+)?) ?(k|kilo|m|mega)(?=\b)/i);
+    const adding = /\b(?:add|another|second|third|extra|more|plus)\b/i.test(what);
+    if (m && !adding && /resist|ohm|Ω|\br\d/i.test(what) && res.length) {
+      const target = named(/resistor/) || ws.comps.find((x) => x.id === lab.selected && x.type === 'resistor') || (res.length === 1 ? res[0] : null) || res[0];
+      const v = `${m[1] || m[3]}${(m[2] || m[4] || '').toLowerCase().startsWith('k') ? 'k' : (m[2] || m[4] || '').toLowerCase().startsWith('m') ? 'M' : ''}`;
+      ops = [{ op: 'set', id: target.id, value: v }]; label = `${target.id} becomes ${C.fmtOhms(C.parseOhms(v))}`;
+    } else if (!adding && (m = what.match(/\b(red|green|blue|yellow|white|orange)\b.*\bled\b|\bled\b.*\b(red|green|blue|yellow|white|orange)\b/i)) && ledsNow.length) {
+      const t = named(/led/) || ledsNow[0]; const col = (m[1] || m[2]).toLowerCase(); ops = [{ op: 'set', id: t.id, color: col }]; label = `${t.id} becomes ${col}`;
+    } else if (!adding && (m = what.match(/(\d+(?:\.\d+)?) ?v(?:olts?)?\b/i)) && ws.comps.some((x) => x.type === 'battery')) {
+      const b = ws.comps.find((x) => x.type === 'battery'); ops = [{ op: 'set', id: b.id, volts: +m[1] }]; label = `${b.id} is a ${m[1]} volt supply`;
+    } else if (/^(?:i )?(?:remove|took out|take out|didn'?t use|left out|skip(?:ped)?|without)\b/i.test(w) || /\bwithout\b|\bno (?:resistor|led|button)\b/i.test(what)) {
+      const t = named(/./) || res[0] && /resist/i.test(what) && res[0] || ledsNow[0] && /led/i.test(what) && ledsNow[0] || ws.comps.find((x) => x.type === 'button') && /button/i.test(what) && ws.comps.find((x) => x.type === 'button');
+      if (t) { ops = [{ op: 'remove', id: t.id }]; label = `${t.id} is taken out`; }
+    }
+    if (!ops) { // anything else: the AI plans it, as if it were going to build it
+      this.status('Simulating the what-if…');
+      try { const plan = await designCircuit({ request: `HYPOTHETICAL, only to compare: ${what}`, bench: C.describe(ws, lab.result) }); ops = plan.ops; label = what.replace(/\bI'm\b/gi, "you're").replace(/\bI\b/g, 'you').replace(/\b(?:my|our)\b/gi, 'your').replace(/\bwe\b/gi, 'you'); }
+      catch (e) { this.status(''); await say(e.message || `I couldn't plan that just now, ${this.title}.`); return; }
+      this.status('');
+    }
+    const errs = []; for (const op of ops || []) { const r = C.apply(copy, op); if (r.error) errs.push(r.error); }
+    if (!ops?.length || errs.length === ops.length) { await say(`That change wouldn't fit on this bench, ${this.title}${errs[0] ? `: ${errs[0]}` : ''}.`); return; }
+    const A = lab.result, B = C.analyse(copy), lines = [];
+    for (const l of [...new Set([...ws.comps, ...copy.comps].filter((x) => x.type === 'led').map((x) => x.id))]) {
+      const a = A.on.comps[l]?.i || 0, b = copy.comps.some((x) => x.id === l) ? (B.on.comps[l]?.i || 0) : null;
+      if (b == null) { lines.push(`${l} would be gone`); continue; }
+      if (Math.abs(a - b) < 2e-4) continue;
+      const ratio = a > 5e-4 ? b / a : null;
+      lines.push(a < 5e-4 && b >= 5e-4 ? `${l} would light, at ${spokenA(b)}` : b < 5e-4 ? `${l} would go dark` : `${l} would go from ${spokenA(a)} to ${spokenA(b)}${ratio > 1.5 ? ', clearly brighter' : ratio < 0.67 ? ', clearly dimmer' : ''}`);
+    }
+    const key = (i) => `${i.level}:${i.text}`, before = new Set(A.issues.map(key)), after = new Set(B.issues.map(key));
+    const added = B.issues.filter((i) => i.level !== 'info' && !before.has(key(i))), fixed = A.issues.filter((i) => i.level !== 'info' && !after.has(key(i)));
+    let msg = `If ${label}: ${lines.length ? lines.join(', ') + '.' : 'the LEDs would stay as they are.'}`;
+    if (added.length) msg += ` ${added.some((i) => i.level === 'danger' || i.level === 'error') ? 'Danger' : 'Watch out'}: ${added.slice(0, 2).map((i) => i.text).join(' ')}`;
+    if (fixed.length) msg += ` It would fix: ${fixed.slice(0, 2).map((i) => i.text).join(' ')}`;
+    if (!added.length && !fixed.length && !lines.length) msg += ' Nothing important would change.';
+    this.pendingWhatIf = { lab, copy, what: label, at: Date.now() };
+    await say(`${msg} Your bench is unchanged, ${this.title}; say “do it” to make the change.`);
+  }
   labFind(lab, name) {
     const n = name.toLowerCase().replace(/^(?:the |that |this )/, '').trim(), ws = lab.ws;
     return ws.comps.find((x) => x.id.toLowerCase() === n.replace(/\s+/g, '')) || ws.comps.find((x) => x.type === 'led' && /\bled|light\b/.test(n) && (!/(red|green|blue|yellow|white|orange)/.test(n) || n.includes(x.color)))
@@ -695,12 +748,18 @@ export class Assistant {
   async perfCommand(command) {
     const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
     const say = async (m) => { this.caption(m); await this.voice.speak(m); }, H = this.ui.holo, all = H.all?.() || [];
+    const PV = this.ui.perf?.();
+    if (PV && /\b(?:show|open|display|bring up|put up)\b.*\b(?:performance|gpu|system|fps|frame ?rate)\b.*\b(?:monitor|panel|graph|view|meter|stats|dashboard)\b|^(?:performance|gpu|system) monitor$|^show (?:me )?(?:the )?(?:gpu|fps|frame ?rate)$/.test(c)) {
+      this.caption(command, 'user'); PV.show(true);
+      await say(`The performance monitor is up, ${this.title}: frame rate, ${PV.timer ? 'the graphics chip\'s own time per frame' : 'frame times'}, draw calls and memory, live.${PV.timer ? '' : ' This browser has no GPU timer, so GPU time can\'t be measured; the frame rate is the gauge.'}`); return true;
+    }
+    if (PV?.visible && /^(?:hide|close|remove) (?:the )?(?:performance|gpu|system|fps)?(?: monitor| panel| graph| stats)?$/.test(c)) { this.caption(command, 'user'); PV.show(false); await say(`Hidden, ${this.title}.`); return true; }
     if (/\b(?:system|performance|gpu|cpu|frame ?rate|fps|memory|ram|resources?)\b.*\b(?:usage|doing|status|load|report|check|how|use|using)\b|^how (?:is|are) (?:the )?(?:system|headset|performance|you running)|^(?:system|performance) (?:status|report|check)$/.test(c)) {
       this.caption(command, 'user');
-      const S = { ...(state.sys || {}), holos: all.map((h) => ({ name: h.spec.name, dots: h.dotCount() })), cams: this.ui.cams?.wall.screens.length || 0 }, dots = S.holos.reduce((n, h) => n + h.dots, 0);
+      const S = { ...(state.sys || {}), ...(PV?.now()?.fps && !state.sys?.fps ? { fps: PV.now().fps, target: PV.now().target } : {}), holos: all.map((h) => ({ name: h.spec.name, dots: h.dotCount() })), cams: this.ui.cams?.wall.screens.length || 0 }, dots = S.holos.reduce((n, h) => n + h.dots, 0);
       await say(`${S.fps ? `Running at ${Math.round(S.fps)} frames a second of ${S.target || 72}` : 'Still measuring the frame rate'}${S.memMB ? `, using ${Math.round(S.memMB)} megabytes of memory` : ''}. `
         + (S.holos?.length ? `${S.holos.length} hologram${S.holos.length > 1 ? 's' : ''} with ${Math.round(dots / 1000)} thousand dots` : 'No holograms up') + (S.cams ? ` and ${S.cams} camera screens.` : '.')
-        + ` The browser doesn't let me read the graphics chip's own usage or temperature, ${this.title}, so the frame rate is my gauge.`);
+        + (() => { const N = PV?.visible ? PV.now() : null; return N?.gpu != null ? ` The graphics chip spends ${N.gpu.toFixed(1)} milliseconds on each frame, about ${Math.round(N.gpuLoad * 100)} percent of the time it has. Temperature isn't readable from the browser, ${this.title}.` : ` The browser doesn't let me read the graphics chip's temperature, ${this.title}; ${PV?.visible ? (PV.timer ? 'its time per frame is still being measured.' : 'this browser has no GPU timer, so the frame rate is my gauge.') : 'say “show the performance monitor” to measure its time per frame, where the browser allows it.'}`; })());
       return true;
     }
     if (/\b(?:lower|reduce|decrease|cut|drop)\b.*\b(?:detail|particles?|particle density|dots|quality|rendering)\b|\b(?:optimi[sz]e|lighten)\b.*\b(?:rendering|performance|holograms?)\b/.test(c)) {

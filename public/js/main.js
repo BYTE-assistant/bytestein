@@ -29,6 +29,7 @@ import { PhotoSphere, findViews } from './travel.js';
 import { CamWall, findCams } from './cameras.js';
 import { LabBench } from './lab.js';
 import { ModelStage } from './modeller.js';
+import { PerfView } from './perfview.js';
 import * as circuit from './circuit.js';
 
 const $ = (id) => document.getElementById(id);
@@ -124,7 +125,7 @@ function applySpawn() {
   headset.visible = all && !state.sleep && !state.travel;
 }
 let travelSphere;
-let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn, camWall, bench, modelStage;
+let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn, camWall, bench, modelStage, perfView;
 let designCache = null, holoWasOpen = false;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
@@ -291,6 +292,7 @@ function start() {
   camWall = new CamWall(dash); // public city cameras round the Earth
   bench = new LabBench(dash); // the electronics lab
   modelStage = new ModelStage(dash); // 3D modelling by voice
+  perfView = new PerfView(dash, renderer); // the performance monitor
   // the console and the mute button
   const youAre = () => { const L = state.location; return L && !L.error && L.lat != null ? { lat: L.lat, lon: L.lon, label: [L.address?.place, L.address?.street, L.label].filter(Boolean).join(', ') || L.label || '' } : null; };
   const designList = () => {
@@ -373,6 +375,7 @@ function start() {
     cams: { find: (o) => findCams(o), wall: camWall },
     lab: { bench: () => bench, circuit },
     model: () => modelStage,
+    perf: () => perfView,
     quality: (low) => { renderer.xr.setFoveation(low ? 1 : 0.5); },
   } });
   calls.init(); // phone call reminders: keep GitHub up to date with your plans
@@ -482,6 +485,7 @@ function layout() {
   holo?.layout(R, xr, near, s);
   bench?.layout(R, xr, near, s);
   modelStage?.layout(R, xr, near, s);
+  perfView?.layout(R, xr, near, s);
   consoleBar?.layout(R, xr, near, s);
   muteBtn?.layout(R, xr, s);
   panels.caption.mesh.userData.home = panels.caption.mesh.position.clone();
@@ -1294,7 +1298,7 @@ function frame(t, xrFrame) {
       net: conn ? [conn.effectiveType?.toUpperCase(), conn.downlink ? `~${conn.downlink} Mbps` : ''].filter(Boolean).join(' · ') : '',
       upMin: Math.floor((Date.now() - startedAt) / 60000),
       // what's drawing: each hologram's dots, the camera screens, and the renderer's own count of draw calls
-      holos: holo.items.map((h) => ({ name: h.spec.name, dots: h.dotCount() })), cams: camWall.screens.length, calls: renderer.info.render.calls } });
+      holos: holo.items.map((h) => ({ name: h.spec.name, dots: h.dotCount() })), cams: camWall.screens.length, calls: renderer.info.render.calls, tris: renderer.info.render.triangles } });
     assistant.perfCheck?.(state.sys);
     sysFrames = 0; sysTime = 0;
     panels.screen.dirty = true;
@@ -1307,7 +1311,9 @@ function frame(t, xrFrame) {
   if (windows.panel.dirty && windows.view) windows.panel.redraw(T);
   if (windows.wx.mesh.visible) windows.wx.update(dt, windows.panel.material.opacity);
   if (windows.map.mesh.visible) windows.map.update(dt, windows.panel.material.opacity);
+  perfView.beginFrame();
   renderer.render(scene, camera);
+  perfView.endFrame(state.sys);
 }
 
 function onResize() {
