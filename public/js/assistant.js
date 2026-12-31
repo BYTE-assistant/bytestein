@@ -217,53 +217,9 @@ export class Assistant {
     return true;
   }
 
-  // ------------------------------------------------------------ One For All
-  /** “One for all”: Paragon, an original hero, appears at life size, hands you a strand of golden light and talks with you in person. “All for one” sends him away. */
-  async oneForAll(command) {
-    const say = async (m) => { this.caption(m); await this.voice.speak(m); }, H = this.ui.holo, name = this.name || 'Mahdi';
-    this.caption(command, 'user');
-    if (this.hero) return say(`I am still right here, ${name}! Say “all for one” when you want me to rest.`);
-    this.hero = { h: null, at: Date.now(), gave: false };
-    this.ui.closeAllWindows?.();
-    this.status('ONE FOR ALL');
-    const h = H.show(paragonSpec(), { keep: true }); h.specsOn = false; h.autoSpin = false; h.trueColor = 1; this.hero.h = h;
-    await new Promise((ok) => setTimeout(ok, 1400)); // the dots gather
-    if (!this.hero) return;
-    if (H.all().includes(h)) H.setLifeSize(h, 2.1);
-    this.status('');
-    await say(`Stand tall, ${name}! Paragon has answered your call! I have been watching you, and you have the heart of a true hero.`);
-    if (!this.hero) return;
-    const hair = H.hair?.(), V = hair?.group.position.constructor;
-    if (hair) { hair.give(h.root.getWorldPosition(new V()).add(new V(0.3, 1.15, 0))); this.hero.gave = true; }
-    await say(`Every hero before me poured their strength into this strand of golden light. Now I pass it to you. Lean in and take it!`);
-    if (this.hero) this.caption('Talk to Paragon. Say “all for one” to send him away.');
-  }
-  /** You took the strand of light. */
-  async hairTaken() {
-    if (!this.hero || this.hero.ate) return; this.hero.ate = true;
-    const m = `Ha ha! It is yours now, ${this.name || 'Mahdi'}! It grows stronger every time you train, every time you help someone, and every time you keep going when it gets hard.`;
-    this.caption(m); await this.voice.speak(m);
-  }
-  heroContext() {
-    return `Right now Mahdi said “One for All”: Paragon, a life-size hologram of an original hero BYTESTEIN made (white suit, teal visor and boots, gold emblem and belt), stands in front of him, and you speak AS Paragon, in first person, warm and booming, short sentences. ${this.hero?.gave ? 'Paragon has handed him a strand of golden light that carries the strength of every hero before him' + (this.hero.ate ? ', and he has taken it.' : '; he has not taken it yet.') : ''} Stay in character until he says “All for One”. It is a fun, heartfelt moment; never claim real powers.`;
-  }
-  /** “All for one”: Paragon leaves. */
-  async allForOne(command) {
-    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
-    this.caption(command, 'user');
-    if (!this.hero) return say(`There is no one to send away, ${this.title}. Say “one for all” to call Paragon.`);
-    const h = this.hero.h; this.hero = null;
-    this.ui.holo.hair?.()?.hide();
-    await say(`Then I will rest. Keep that light burning, ${this.name || 'Mahdi'}. Until next time!`);
-    if (h && this.ui.holo.all().includes(h)) this.ui.holo.close(h);
-  }
-
   /** "Spawn the panels", "show my dashboard" / "hide the panels", "only the sphere". They never come out by themselves. */
   async panelsCommand(command) {
     const c = command.toLowerCase().replace(/[.!?,]/g, '').trim();
-    if (/^(?:hey |ok |okay )?(?:byte(?:stein)? )?one for all$/.test(c)) { await this.oneForAll(command); return true; }
-    if (/^(?:hey |ok |okay )?(?:byte(?:stein)? )?all for one$/.test(c)) { await this.allForOne(command); return true; }
-    if (this.hero && /^(?:i (?:ate|took|have taken|caught) (?:it|the hair|the light)|(?:eat|take|grab) (?:it|the hair|the light)|(?:i'm|i am) (?:eating|taking) it|i (?:got|have) it)$/.test(c)) { this.caption(command, 'user'); if (this.ui.holo.hair?.()?.take()) await this.hairTaken(); else if (!this.hero.ate) await this.hairTaken(); return true; }
     // "go back to the main screen": nothing in front of you but the sphere
     if (/^(?:(?:go |take me |bring me |get me |return |head |come )?(?:back )?(?:to )?(?:the |my )?(?:main|home|start)(?: screen| page| view| menu)?|(?:return|go back|back) to (?:the )?sphere(?: only)?|home|go home|main screen|back to (?:the )?(?:main|home|start)(?: screen)?|close (?:it all|everything|all)|clear (?:it all|everything)|just (?:the|you|the sphere)|only (?:the )?sphere|sphere only|clear (?:my |the )?(?:view|screen))$/.test(c)) {
       this.caption(command, 'user'); this.goHome();
@@ -1859,29 +1815,3 @@ const spokenA = (i) => { const a = Math.abs(i); return a >= 1 ? `${a.toFixed(2)}
 const spokenW = (p) => { const a = Math.abs(p || 0); return a >= 1 ? `${a.toFixed(2)} watts` : `${(a * 1e3).toFixed(1)} milliwatts`; };
 const unitsSpoken = (t) => t.replace(/(\d) ?mA\b/g, '$1 milliamps').replace(/(\d) ?µA\b/g, '$1 microamps').replace(/(\d) ?kΩ/g, '$1 kilo-ohms').replace(/(\d) ?MΩ/g, '$1 mega-ohms').replace(/(\d) ?Ω/g, '$1 ohms')
   .replace(/(\d) ?mW\b/g, '$1 milliwatts').replace(/(\d) ?W\b/g, '$1 watts').replace(/(\d) ?V\b/g, '$1 volts').replace(/(\d) ?A\b/g, '$1 amps');
-
-/** Paragon: an original hero for “one for all”, 2.1 m tall, built from simple shapes (metres, feet on the floor). */
-function paragonSpec() {
-  const W = '#f4f2ec', T = '#2bc4c9', G = '#f2c14e', D = '#2b3a4a', P = [];
-  const add = (id, label, shape, size, pos, real, rot) => P.push({ id, label, shape, size, pos, real, ...(rot ? { rot } : {}), info: '' });
-  for (const s of [-1, 1]) {
-    const side = s < 0 ? 'Right' : 'Left';
-    add(`leg${s}`, `${side} leg`, 'capsule', [0.21, 0.92, 0.21], [0.13 * s, 0.56, 0], W);
-    add(`boot${s}`, `${side} boot`, 'box', [0.19, 0.14, 0.3], [0.13 * s, 0.07, 0.03], T);
-    add(`shoulder${s}`, `${side} shoulder`, 'sphere', [0.26, 0.26, 0.26], [0.37 * s, 1.6, 0], W);
-  }
-  add('hips', 'Hips', 'box', [0.46, 0.22, 0.28], [0, 1.02, 0], D);
-  add('belt', 'Gold belt', 'box', [0.48, 0.07, 0.3], [0, 1.13, 0], G);
-  add('chest', 'Chest', 'capsule', [0.62, 0.56, 0.62], [0, 1.4, 0], W);
-  add('emblem', 'Gold emblem', 'torus', [0.17, 0.03, 0.17], [0, 1.46, 0.3], G, [90, 0, 0]);
-  add('neck', 'Neck', 'cylinder', [0.16, 0.12, 0.16], [0, 1.74, 0], W);
-  add('head', 'Head', 'sphere', [0.25, 0.29, 0.26], [0, 1.9, 0], W);
-  add('visor', 'Teal visor', 'box', [0.22, 0.06, 0.03], [0, 1.93, 0.125], T);
-  // left arm down, fist closed; right arm reaching out to hand you the light
-  add('armL', 'Left arm', 'capsule', [0.17, 0.78, 0.17], [-0.45, 1.16, 0], W, [0, 0, -8]);
-  add('fistL', 'Left fist', 'sphere', [0.14, 0.14, 0.14], [-0.5, 0.74, 0], G);
-  add('armR', 'Right arm', 'capsule', [0.17, 0.42, 0.17], [0.43, 1.38, 0.05], W, [0, 0, 10]);
-  add('forearmR', 'Right forearm', 'capsule', [0.15, 0.4, 0.15], [0.42, 1.18, 0.22], W, [70, 0, 0]);
-  add('handR', 'Open right hand', 'sphere', [0.14, 0.08, 0.16], [0.42, 1.15, 0.43], G);
-  return { name: 'Paragon', kind: 'figure', unit: 'm', height: 2.1, dims: { height: 2.1 }, parts: P, facts: ['An original hero hologram, made for BYTESTEIN.'] };
-}
