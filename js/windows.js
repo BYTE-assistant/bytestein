@@ -646,11 +646,12 @@ export class Windows {
       kv('Gemini key (brain, hearing, eyes, images)', mask(k.gemini), k.gemini ? T.ok : T.warn);
       kv('Fish Audio key (voice)', mask(k.fish), k.fish ? T.ok : T.textDim);
       kv('Fish Audio voice code', k.voice || 'not set', k.voice ? T.ok : T.textDim);
+      kv('Windy key (city cameras)', mask(k.windy), k.windy ? T.ok : T.textDim);
       y += 6;
       const gp = k.gemini && geminiProblem();
       if (gp && Date.now() - gp.at < 3_600_000) y = this.para(ctx, T, p, `Last Gemini problem: ${gp.message}.`, y, { size: 11.5, color: T.warn });
       pillButton(ctx, T, p, 'kedit', 24, y, 150, 32, 'Edit keys', () => this.h.askKeys(), { size: 12 });
-      pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ gemini: '', fish: '', voice: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
+      pillButton(ctx, T, p, 'kclr', 184, y, 150, 32, 'Remove keys', () => this.h.confirmLocal('Remove your keys from this headset?', () => { saveKeys({ gemini: '', fish: '', voice: '', windy: '' }); this.h.assistant.caption('Keys removed from this headset.'); this.refresh(); }), { danger: true, size: 12 });
       y += 46;
       y = this.para(ctx, T, p, 'BYTESTEIN is running on this headset with no computer. Your keys are saved only in this headset’s browser and sent only to Google (Gemini) and Fish Audio. Gemini thinks, hears you, sees through the camera and makes pictures; facts are looked up on Wikipedia. Typing keys works outside mixed reality, where the Quest keyboard appears.', y, { size: 12 });
     } else if (tab === 'appearance') {
@@ -664,7 +665,7 @@ export class Windows {
         pillButton(ctx, T, p, k + 'p', p.w - 64, y + 2, 40, 28, '+', () => shift(k, 1));
         y += 40;
       }
-      opt('hc', 'Holograms', [[false, 'Hologram orange'], [true, 'True colours']], !!prefs.holoColour, (v) => { savePrefs({ holoColour: v }); this.h.holoColour?.(v); });
+      opt('hc', 'Holograms', [[false, 'Silver hologram'], [true, 'True colours']], !!prefs.holoColour, (v) => { savePrefs({ holoColour: v }); this.h.holoColour?.(v); });
       y = this.para(ctx, T, p, 'The layout is identical in both themes. Holograms start in the colour you pick here; say “true colours” or “hologram colours” to switch one at any time. Your choices are saved on this headset.', y + 4, { size: 12 });
     } else if (tab === 'voice') {
       opt('vo', 'Answers', [[true, 'Voice only'], [false, 'Voice + text']], prefs.voiceOnly, (v) => { savePrefs({ voiceOnly: v }); if (v) this.h.assistant.caption(''); });

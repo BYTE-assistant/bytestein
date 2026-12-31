@@ -1,0 +1,9 @@
+Map data used by BYTESTEIN's hologram Earth
+
+countries.json: country borders from Natural Earth (naturalearthdata.com), public domain,
+  via the world-atlas package (countries-50m).
+cities.json: city names, positions and populations from GeoNames (geonames.org),
+  licensed under Creative Commons Attribution 4.0 (CC BY 4.0), via the all-the-cities package.
+Clouds: NASA Worldview / GIBS satellite imagery (VIIRS / MODIS Corrected Reflectance), loaded live.
+Weather: Open-Meteo (open-meteo.com), CC BY 4.0, loaded live.
+City cameras: Windy Webcams (windy.com), loaded live with your own key.

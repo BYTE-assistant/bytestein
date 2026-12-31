@@ -36,10 +36,12 @@ export class HoloStage {
 
   replaceSpec(h, spec, opts) { h.setSpec({ ...spec, id: spec.id || h.spec.id }, opts); }
 
-  close(h = this.active) {
+  close(h = this.active, { instant = false } = {}) {
     if (!h) return;
-    h.dispose();
+    (this.closed ||= []).push(h.spec); if (this.closed.length > 6) this.closed.shift(); // so you can bring it back
     this.items = this.items.filter((x) => x !== h);
+    if (instant || !h.revealed()) h.dispose();
+    else { (this.leaving ||= []).push(h); h.dissolve(() => { h.dispose(); this.leaving = this.leaving.filter((x) => x !== h); }); } // it dissolves into particles
     if (this.active === h) this.setActive(this.items.at(-1) || null);
     this.place();
   }
@@ -172,6 +174,7 @@ export class HoloStage {
       }
       h.update(dt, time, pixel);
     }
+    for (const h of this.leaving || []) h.update(dt, time, pixel);
   }
 
   // ----- projects

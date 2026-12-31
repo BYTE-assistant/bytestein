@@ -9,7 +9,7 @@ import { roundRectPath, text, placement, placementXR } from './glass.js';
 import { icon } from './icons.js';
 
 const W = 1400, H = 220, S = 1.5; // design units; drawn at 1.5× for sharp text
-const WARMC = '#ffbe6a', INK = '#fbf6ee', DIM = 'rgba(251,246,238,0.62)';
+const WARMC = '#9fe3f5', INK = '#f4f8fa', DIM = 'rgba(244,248,250,0.62)';
 
 export class Console {
   constructor(hooks) {
