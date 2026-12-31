@@ -36,7 +36,7 @@ export async function findCams({ lat, lon, radius = 40, country = null, limit = 
 let liveList = null;
 const ALIAS = { makkah: 'Mecca', 'mecca': 'Mecca', madinah: 'Medina', madina: 'Medina', medina: 'Medina', nyc: 'New York', 'new york city': 'New York', manhattan: 'New York',
   'times square': 'New York', la: 'Los Angeles', hollywood: 'Los Angeles', vegas: 'Las Vegas', rio: 'Rio de Janeiro', copacabana: 'Rio de Janeiro', 'al quds': 'Jerusalem',
-  quds: 'Jerusalem', kerbala: 'Karbala', karbalaa: 'Karbala', mashad: 'Mashhad', 'hong kong': 'Hong Kong', waikiki: 'Honolulu', hawaii: 'Honolulu', iceland: 'Reykjavik', niagara: 'Niagara Falls' };
+  quds: 'Jerusalem', war: 'War', 'the war': 'War', 'middle east war': 'War', 'war cameras': 'War', 'war cams': 'War', kerbala: 'Karbala', karbalaa: 'Karbala', mashad: 'Mashhad', 'hong kong': 'Hong Kong', waikiki: 'Honolulu', hawaii: 'Honolulu', iceland: 'Reykjavik', niagara: 'Niagara Falls' };
 // a country: its cities' cameras together
 const COUNTRY = { israel: ['Jerusalem', 'Karmiel', 'Eilat'], iraq: ['Karbala', 'Najaf'], iran: ['Mashhad'], 'saudi arabia': ['Mecca', 'Medina'], saudi: ['Mecca', 'Medina'],
   japan: ['Tokyo'], 'united kingdom': ['London'], uk: ['London'], england: ['London'], france: ['Paris'], italy: ['Rome', 'Venice'], 'united states': ['New York', 'Las Vegas', 'Miami', 'San Francisco'],
@@ -54,13 +54,13 @@ export async function findLiveCams({ name = '', lat = null, lon = null, limit = 
   let city = Object.keys(liveList).find((k) => k.toLowerCase() === n) || ALIAS[n] || Object.keys(liveList).find((k) => n && (n.includes(k.toLowerCase()) || k.toLowerCase().includes(n)));
   if (!city && lat != null) {
     let best = null, bd = 300;
-    for (const [k, v] of Object.entries(liveList)) { const d = 6371 * Math.acos(Math.min(1, Math.sin(lat * Math.PI / 180) * Math.sin(v.lat * Math.PI / 180) + Math.cos(lat * Math.PI / 180) * Math.cos(v.lat * Math.PI / 180) * Math.cos((lon - v.lon) * Math.PI / 180))); if (d < bd) { bd = d; best = k; } }
+    for (const [k, v] of Object.entries(liveList)) { if (v.lat == null) continue; const d = 6371 * Math.acos(Math.min(1, Math.sin(lat * Math.PI / 180) * Math.sin(v.lat * Math.PI / 180) + Math.cos(lat * Math.PI / 180) * Math.cos(v.lat * Math.PI / 180) * Math.cos((lon - v.lon) * Math.PI / 180))); if (d < bd) { bd = d; best = k; } }
     city = best;
   }
   const c = city && liveList[city]; if (!c) return [];
   return c.cams.slice(0, limit).map((x) => toCam(x, city, c));
 }
-const toCam = (x, city, c) => ({ id: 'yt:' + x.id, yt: x.id, title: x.title, city, country: '', lat: c.lat, lon: c.lon,
+const toCam = (x, city, c) => ({ id: 'yt:' + x.id, yt: x.id, title: x.title, city: city === 'War' ? 'War · Middle East' : city, country: '', lat: c.lat, lon: c.lon,
   image: `https://i.ytimg.com/vi/${x.id}/hqdefault_live.jpg`, live: `https://www.youtube.com/watch?v=${x.id}`, timelapse: null, page: null, updated: null });
 
 /** Priority cameras: kept on this headset, always shown first for their place (and all together on request). */

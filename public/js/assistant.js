@@ -957,6 +957,17 @@ export class Assistant {
       C.setFav(s.cam, !off); s.drawBar();
       await say(off ? `Done, ${this.title}. ${s.cam.title.split(/[|•·-]/)[0].trim()} is no longer a priority.` : `Done, ${this.title}. ${s.cam.title.split(/[|•·-]/)[0].trim()} will always come up first.`); return true;
     }
+    // "show me the war", "war cameras", "show me live cameras of the war": the Middle East war camera streams
+    if (/^(?:show me |open |bring up |put on |play )?(?:the )?(?:live )?(?:(?:cameras?|cams|feeds?|camera feeds?) (?:of|from|in|on) (?:the )?)?(?:middle east )?war(?: (?:cameras?|cams|feeds?|camera feeds?|live))?$/.test(c)) {
+      this.caption(command, 'user');
+      const cams = await this.ui.cams.findLive({ name: 'War', limit: 6 }).catch(() => []);
+      if (!cams.length) { await say(`The war camera streams aren't available just now, ${this.title}.`); return true; }
+      let h = this.ui.holo.all?.().find((x) => x.kind === 'globe'); if (!h) h = this.ui.holo.show(this.ui.holo.earth());
+      h.focusOn(31.5, 41, 1.6); if (h.size > 1.4) h.size = 1.4;
+      const favs = this.ui.cams.favs().filter((f) => f.city === 'War · Middle East');
+      W.add([...favs, ...cams.filter((x) => !favs.some((f) => f.id === x.id))], h.root);
+      await say(`${cams.length} live war camera streams from the Middle East, ${this.title}: Israel, Iran and more, from news and open-source channels. Tap one to bring it closer, and again to watch.`); return true;
+    }
     let m = c.match(/^(?:show me |find |open |bring up |what are )?(?:the |some |all |any )?(?:available |public |live |street )*(?:cameras?|webcams?|cams|camera feeds?|feeds)\s+(?:in|of|at|across|around|near|from|over)\s+(.+)$/)
       || c.match(/^(?:show me |take me to )?the streets of (.+)$/) || c.match(/^(?:show me )?(?:live |public )*(?:cameras?|webcams?) (?:near|around) (me|here|this location|this place|where i am)$/);
     let places = null;

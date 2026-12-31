@@ -831,6 +831,32 @@
      "channel": ""
     }
    ]
+  },
+  "War": {
+   "lat": null,
+   "lon": null,
+   "cams": [
+    {
+     "id": "fn_ZWTr0Tb8",
+     "title": "LIVE: Middle east LIVE HD Camera Feeds from Israel, Iran and more",
+     "channel": "InquizeX"
+    },
+    {
+     "id": "gmgk8oJnhPM",
+     "title": "LIVE: Middle East real-time cameras from Iran, Israel, Qatar and more",
+     "channel": "Intel Cams | OSINT"
+    },
+    {
+     "id": "jC8_C4yGHas",
+     "title": "24/7 Multiple Cameras in Israel, Iran, and Middle East  with news updates in chat",
+     "channel": "Source Global News"
+    },
+    {
+     "id": "5697z6yX7RU",
+     "title": "LIVE Real Time IRAN - ISRAEL Camera Feeds",
+     "channel": "OSINT Collective"
+    }
+   ]
   }
  }
 }
