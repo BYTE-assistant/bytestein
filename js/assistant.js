@@ -897,12 +897,16 @@ export class Assistant {
   /** Public cameras: near a place, across a country, or near you. Returns how many came up. */
   async showCams({ lat, lon, country = null, label, quiet = false }) {
     const C = this.ui.cams, say = async (m) => { this.caption(m); await this.voice.speak(m); };
-    if (!localKeys().windy) {
-      await say(`For public cameras I need a free Windy key, ${this.title}. Get one at api dot windy dot com slash keys, then add it in Settings, under Keys.`); return 0;
+    // live video first (YouTube city webcams), then Windy's camera pictures to fill the ring
+    const liveCams = await C.findLive({ name: label, lat: country ? null : lat, lon: country ? null : lon, limit: 4 }).catch(() => []);
+    if (!localKeys().windy && !liveCams.length) {
+      await say(`I have no live cameras for ${label}, ${this.title}, and for camera pictures I need a free Windy key. Get one at api dot windy dot com slash keys, then add it in Settings, under Keys.`); return 0;
     }
     const q = country ? { country, limit: 8 } : { lat, lon, radius: 40, limit: 6 };
-    let r = await C.find(q);
-    if (!r.error && !r.cams.length && !country) r = await C.find({ ...q, radius: 150 }); // a wider circle
+    let r = localKeys().windy ? await C.find(q) : { cams: [] };
+    if (!r.error && !r.cams.length && !country && localKeys().windy) r = await C.find({ ...q, radius: 150 }); // a wider circle
+    if (r.error && liveCams.length) r = { cams: [] };
+    if (!r.error) r = { cams: [...liveCams, ...r.cams.slice(0, Math.max(2, 6 - liveCams.length))] };
     if (r.error) { await say(r.error === 'badkey' ? `Windy didn't accept the camera key, ${this.title}. Check it in Settings, under Keys.` : `I couldn't reach the camera service just now, ${this.title}. If it keeps happening, check the Windy key in Settings, under Keys.`); return 0; }
     if (!r.cams.length) { await say(`I found no public cameras around ${label}, ${this.title}.`); return 0; }
     const globe = this.ui.holo.all?.().find((x) => x.kind === 'globe');
@@ -910,7 +914,7 @@ export class Assistant {
     C.wall.requery = () => C.find(q).then((x) => x.cams || []);
     C.wall.add(r.cams, globe?.root || null);
     const live = r.cams.filter((c) => c.live).length;
-    const m = `${r.cams.length} camera${r.cams.length > 1 ? 's' : ''} around ${label}` + (live ? `, ${live} with a live stream.` : ', with pictures and timelapses but no live streams.') + ' Tap one to bring it closer.';
+    const m = `${r.cams.length} camera${r.cams.length > 1 ? 's' : ''} around ${label}` + (live === r.cams.length ? ', all live video.' : live ? `, ${live} with live video.` : ', with pictures and timelapses but no live video.') + ' Tap one to bring it closer, and again to watch.';
     if (!quiet) await say(m); else this.caption(m);
     return r.cams.length;
   }
@@ -918,7 +922,7 @@ export class Assistant {
   async camTap(s) {
     const r = this.ui.cams.wall.tap(s), say = async (m) => { this.caption(m); await this.voice.speak(m); };
     if (r === 'big') await say(`${s.cam.title}${s.cam.live ? '. Tap again for the live stream.' : '. Tap again for its timelapse.'}`);
-    else if (r === 'live') await say(`Opening the live stream in the browser, ${this.title}.`);
+    else if (r === 'live') await say(`Opening the live video, ${this.title}.`);
     else if (r === 'timelapse') await say(`This camera has no live stream, ${this.title}, so I'm opening today's timelapse. It's recorded, not live.`);
   }
 

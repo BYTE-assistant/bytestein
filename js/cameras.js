@@ -30,6 +30,27 @@ export async function findCams({ lat, lon, radius = 40, country = null, limit = 
   return { cams };
 }
 
+/** Live video: 24/7 YouTube webcam streams of cities, checked to be live and allowed in other apps when the list was
+ * made (livecams.json, refreshed by a weekly job). A stream can still end, so the screen says so if its preview
+ * doesn't come. Returns cams near the place (by name, else within 300 km), or []. */
+let liveList = null;
+const ALIAS = { makkah: 'Mecca', 'mecca': 'Mecca', madinah: 'Medina', madina: 'Medina', medina: 'Medina', nyc: 'New York', 'new york city': 'New York', manhattan: 'New York',
+  'times square': 'New York', la: 'Los Angeles', hollywood: 'Los Angeles', vegas: 'Las Vegas', rio: 'Rio de Janeiro', copacabana: 'Rio de Janeiro', 'al quds': 'Jerusalem',
+  quds: 'Jerusalem', kerbala: 'Karbala', karbalaa: 'Karbala', mashad: 'Mashhad', 'hong kong': 'Hong Kong', waikiki: 'Honolulu', hawaii: 'Honolulu', iceland: 'Reykjavik', niagara: 'Niagara Falls' };
+export async function findLiveCams({ name = '', lat = null, lon = null, limit = 4 } = {}) {
+  if (!liveList) { try { liveList = (await (await fetch(new URL('../livecams.json', import.meta.url))).json()).cities || {}; } catch { liveList = {}; } }
+  const n = String(name).toLowerCase().replace(/^the /, '').trim();
+  let city = Object.keys(liveList).find((k) => k.toLowerCase() === n) || ALIAS[n] || Object.keys(liveList).find((k) => n && (n.includes(k.toLowerCase()) || k.toLowerCase().includes(n)));
+  if (!city && lat != null) {
+    let best = null, bd = 300;
+    for (const [k, v] of Object.entries(liveList)) { const d = 6371 * Math.acos(Math.min(1, Math.sin(lat * Math.PI / 180) * Math.sin(v.lat * Math.PI / 180) + Math.cos(lat * Math.PI / 180) * Math.cos(v.lat * Math.PI / 180) * Math.cos((lon - v.lon) * Math.PI / 180))); if (d < bd) { bd = d; best = k; } }
+    city = best;
+  }
+  const c = city && liveList[city]; if (!c) return [];
+  return c.cams.slice(0, limit).map((x) => ({ id: 'yt:' + x.id, yt: x.id, title: x.title, city, country: '', lat: c.lat, lon: c.lon,
+    image: `https://i.ytimg.com/vi/${x.id}/hqdefault_live.jpg`, live: `https://www.youtube.com/watch?v=${x.id}`, timelapse: null, page: null, updated: null }));
+}
+
 const W = 0.34, H = 0.19, BAR = 0.05; // a screen's size in metres (picture + name bar)
 
 /** One camera screen. */
@@ -50,22 +71,32 @@ class Screen {
     this.drawBar(); this.load();
   }
   load() {
-    const url = this.cam.image;
+    // a live stream's preview is redrawn by YouTube every few minutes; YouTube's picture server doesn't allow its pictures
+    // in 3D on other sites, so it comes through wsrv.nl, a free public image service that does (it only sees the picture's address)
+    const url = this.cam.yt ? `https://wsrv.nl/?url=${encodeURIComponent(`i.ytimg.com/vi/${this.cam.yt}/hqdefault_live.jpg?t=${Math.floor(Date.now() / 120000)}`)}&w=640&output=jpg` : this.cam.image;
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(url, (t) => {
       t.colorSpace = THREE.SRGBColorSpace; const old = this.pic.material.map;
       this.pic.material.map = t; this.pic.material.color.set(0xffffff); this.pic.material.needsUpdate = true; old?.dispose();
       this.loadedAt = new Date(); this.drawBar();
-    }, undefined, () => { this.failed = true; this.drawBar(); });
+    }, undefined, () => { this.failed = true; this.drawBar(); if (this.cam.yt && !this.pic.material.map) this.placeholder(); });
+  }
+  /** No preview (the stream may have ended, or the picture was blocked): a plain card, still tappable. */
+  placeholder() {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d');
+    g.fillStyle = '#0b1b24'; g.fillRect(0, 0, 640, 360);
+    text(g, '● LIVE', 320, 160, { size: 54, weight: 700, color: '#ff6b6b', align: 'center' });
+    text(g, 'tap twice to watch', 320, 225, { size: 30, color: '#a9c9d6', align: 'center' });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; this.pic.material.map = t; this.pic.material.color.set(0xffffff); this.pic.material.needsUpdate = true;
   }
   drawBar() {
     const c = this.cv.getContext('2d'), cam = this.cam;
     c.clearRect(0, 0, 1024, 150);
     roundRectPath(c, 4, 4, 1016, 142, 26); c.fillStyle = 'rgba(8,18,26,0.86)'; c.fill(); c.strokeStyle = 'rgba(143,228,247,0.8)'; c.lineWidth = 3; c.stroke();
-    text(c, cam.title.slice(0, 48), 30, 58, { size: 38, weight: 600, color: '#f2f8fb', maxWidth: 700 });
+    text(c, cam.title.slice(0, cam.yt ? 40 : 48), 30, 58, { size: cam.yt ? 34 : 38, weight: 600, color: '#f2f8fb', maxWidth: cam.yt ? 560 : 700 });
     text(c, [cam.city, cam.country].filter(Boolean).join(', ').slice(0, 52), 30, 112, { size: 28, color: '#a9c9d6', maxWidth: 640 });
-    const tag = cam.live ? 'LIVE STREAM · TAP TWICE' : cam.timelapse ? "TODAY'S TIMELAPSE" : 'PICTURE ONLY';
+    const tag = cam.yt ? '● LIVE VIDEO · TAP TWICE' : cam.live ? 'LIVE STREAM · TAP TWICE' : cam.timelapse ? "TODAY'S TIMELAPSE" : 'PICTURE ONLY';
     text(c, tag, 994, 58, { size: 26, weight: 700, color: cam.live ? '#ff6b6b' : '#9fe0f2', align: 'right', spacing: 1.5 });
-    const when = this.failed ? "picture didn't load" : cam.updated ? `picture from ${cam.updated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : this.loadedAt ? 'latest picture' : 'loading…';
+    const when = cam.yt ? (this.failed ? 'preview unavailable' : 'preview, updates every few min') : this.failed ? "picture didn't load" : cam.updated ? `picture from ${cam.updated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : this.loadedAt ? 'latest picture' : 'loading…';
     text(c, when, 994, 112, { size: 26, color: '#a9c9d6', align: 'right' });
     this.tex.needsUpdate = true;
   }
@@ -136,7 +167,7 @@ export class CamWall {
     // fresh pictures every minute; fresh links every 9 minutes (Windy's picture links expire)
     if (this.screens.length && this.requery && this.t - (this.lastQuery || 0) > 540) { // new links for the pictures
       this.lastQuery = this.t;
-      this.requery().then((cams) => { for (const c of cams || []) { const s = this.screens.find((x) => x.cam.id === c.id); if (s) { s.cam.image = c.image; s.cam.updated = c.updated; } } }).catch(() => {});
+      this.requery().then((cams) => { for (const c of cams || []) { if (c.yt) continue; const s = this.screens.find((x) => x.cam.id === c.id); if (s) { s.cam.image = c.image; s.cam.updated = c.updated; } } }).catch(() => {});
     }
     if (this.screens.length && this.t - (this.lastPic || 0) > 60) { this.lastPic = this.t; this.screens.forEach((s) => s.load()); }
   }
