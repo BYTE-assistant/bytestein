@@ -20,12 +20,12 @@ export class HoloStage {
   }
 
   get open() { return this.items.length > 0; }
-  setActive(h) { this.active = h; for (const x of this.items) x.active = x === h; }
+  setActive(h) { this.active = h; if (h) h.shownAt = performance.now(); for (const x of this.items) x.active = x === h; }
 
   /** A new hologram takes the place of the one on show, unless you asked for it next to it (keep). */
   show(spec, { saved = false, keep = false } = {}) {
     if (!keep) this.closeAll();
-    if (this.items.length >= 3) this.close(this.items[0]);
+    if (this.items.length >= 4) this.close(this.items[0]); // four at once; the oldest makes way
     const h = new Hologram(spec);
     h.saved = saved;
     this.parent.add(h.root);
@@ -55,8 +55,8 @@ export class HoloStage {
     const place = this.xr ? placementXR : placement;
     this.items.forEach((h, i) => {
       if (h.moved || h.lifeSize) return; // you put it somewhere yourself, or it stands on the floor at life size
-      const n = this.items.length, f = n === 1 ? 1 : n === 2 ? 0.66 : 0.52; // smaller when sharing the space
-      const cx = n === 1 ? 630 : n === 2 ? [450, 810][i] : [360, 630, 900][i];
+      const n = this.items.length, f = [1, 0.66, 0.52, 0.44][n - 1]; // smaller when sharing the space
+      const cx = n === 1 ? 630 : n === 2 ? [450, 810][i] : n === 3 ? [360, 630, 900][i] : [300, 520, 740, 960][i];
       const { position } = place(cx, n === 1 ? 470 : 450, D, this.s || 1);
       h.root.position.copy(position);
       h.root.rotation.set(0, Math.atan2(-position.x, -position.z), 0);

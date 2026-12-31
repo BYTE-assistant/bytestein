@@ -221,7 +221,7 @@ export class Assistant {
   async panelsCommand(command) {
     const c = command.toLowerCase().replace(/[.!?,]/g, '').trim();
     // "go back to the main screen": nothing in front of you but the sphere
-    if (/^(?:(?:go |take me |bring me |get me )?(?:back )?(?:to )?(?:the |my )?(?:main|home|start)(?: screen| page| view| menu)?|home|go home|main screen|back to (?:the )?(?:main|home|start)(?: screen)?|close (?:it all|everything|all)|clear (?:it all|everything)|just (?:the|you|the sphere)|only (?:the )?sphere|sphere only|clear (?:my |the )?(?:view|screen))$/.test(c)) {
+    if (/^(?:(?:go |take me |bring me |get me |return |head |come )?(?:back )?(?:to )?(?:the |my )?(?:main|home|start)(?: screen| page| view| menu)?|(?:return|go back|back) to (?:the )?sphere(?: only)?|home|go home|main screen|back to (?:the )?(?:main|home|start)(?: screen)?|close (?:it all|everything|all)|clear (?:it all|everything)|just (?:the|you|the sphere)|only (?:the )?sphere|sphere only|clear (?:my |the )?(?:view|screen))$/.test(c)) {
       this.caption(command, 'user'); this.goHome();
       const m = `Of course, ${this.title}.`; this.caption(m); await this.voice.speak(m); this.caption('');
       return true;
@@ -245,7 +245,8 @@ export class Assistant {
     this.ui.lab?.bench().closeAll(); // benches are saved; "open the lab" brings them back
     this.ui.model?.().close(); // the model is saved too
     this.ui.spawnPanels(false);
-    this.ui.closeWindow?.();
+    this.ui.closeAllWindows?.();
+    this.ui.perf?.()?.visible && this.ui.perf().show(false);
     if (state.travel) this.ui.travel('home');
     this.status('');
   }
@@ -257,7 +258,7 @@ export class Assistant {
     if (!H) return false;
     const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:please|can you|could you|would you)\s+/, '').trim();
     const say = async (m) => { this.caption(m); await this.voice.speak(m); };
-    this.keepNext = /\b(?:also|next to (?:it|this|that)|beside (?:it|this)|alongside|as well|too|both)\b/.test(c); // otherwise a new hologram takes the old one's place
+    this.keepNext = !/\b(?:instead|replace (?:it|this|that)|swap (?:it|this|that)|only (?:show|this))\b/.test(c); // new holograms join the ones up; “instead” swaps
     // describing an idea: everything you say is part of it until "build it" (or you pause for a while)
     if (this.idea) {
       if (/^(?:cancel|never ?mind|forget (?:it|about it))\b/.test(c)) { clearTimeout(this.idea.timer); this.idea = null; this.status(''); await say(`Of course, ${this.title}. Forgotten.`); return true; }
@@ -361,6 +362,7 @@ export class Assistant {
     if (/^(?:previous|last|go back to the previous|back)(?: design| project| one)$/.test(c)) { this.swipeDesign(-1); return true; }
     if (/^(?:give me |make (?:me )?|show me |try |design )?(?:another|a different|a new|other) (?:design|version|variation|style|look)/.test(c)) { this.caption(command, 'user'); await this.variation(h, command); return true; }
     if (/^(?:close|hide|remove|dismiss|clear|turn off|get rid of)\s+(?:all\s+)?(?:the\s+|this\s+|that\s+|my\s+)?(?:holograms?|models?|projections?)$/.test(c) || /^close (?:it|them)$/.test(c)) {
+      if (c === 'close it' && (this.ui.windowAt?.() || 0) > (h.shownAt || 0)) { this.caption(command, 'user'); this.ui.closeWindow(); await say(`Done, ${this.title}.`); return true; } // the window you opened last
       this.caption(command, 'user'); if (/all|holograms|models|them/.test(c)) H.closeAll(); else H.close(h); await say(`Done, ${this.title}.`); return true;
     }
     m = c.match(/^(?:save(?: it| this| that| the (?:project|hologram|idea|design))?(?: as| under the name)? ?(.*)|(?:call|name|rename) (?:it|this)(?: to)? (.+))$/);
@@ -857,17 +859,25 @@ export class Assistant {
     const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
     const say = async (m) => { this.caption(m); await this.voice.speak(m); }, H = this.ui.holo, all = H.all?.() || [];
     const PV = this.ui.perf?.();
-    if (PV && /\b(?:show|open|display|bring up|put up)\b.*\b(?:performance|gpu|system|fps|frame ?rate)\b.*\b(?:monitor|panel|graph|view|meter|stats|dashboard)\b|^(?:performance|gpu|system) monitor$|^show (?:me )?(?:the )?(?:gpu|fps|frame ?rate)$/.test(c)) {
+    if (PV && /\b(?:show|open|display|bring up|put up)\b.*\b(?:performance|gpu|system|fps|frame ?rate)\b.*\b(?:monitor|panel|graph|view|meter|stats|dashboard)\b|^(?:performance|gpu|system) monitor$|^show (?:me )?(?:the )?(?:gpu|fps|frame ?rate)$|\b(?:show|open|display|bring up|put up|give me|see)\b.*\b(?:system|headset|vr|quest)?\s*stats\b|^(?:system|headset|vr) stats$/.test(c)) {
       this.caption(command, 'user'); PV.show(true);
-      await say(`The performance monitor is up, ${this.title}: frame rate, ${PV.timer ? 'the graphics chip\'s own time per frame' : 'frame times'}, draw calls and memory, live.${PV.timer ? '' : ' This browser has no GPU timer, so GPU time can\'t be measured; the frame rate is the gauge.'}`); return true;
+      await say(`System stats are up, ${this.title}: frame rate, CPU, ${PV.timer ? 'GPU, ' : ''}heat, battery and memory, live.${PV.timer ? '' : ' This browser has no GPU timer, so GPU load can\'t be measured.'}`); return true;
     }
     if (PV?.visible && /^(?:hide|close|remove) (?:the )?(?:performance|gpu|system|fps)?(?: monitor| panel| graph| stats)?$/.test(c)) { this.caption(command, 'user'); PV.show(false); await say(`Hidden, ${this.title}.`); return true; }
+    if (/\b(?:temperature|temp|hot|heat|overheating|warm)\b.*\b(?:vr|headset|quest|device|chip|cpu|gpu)\b|\b(?:vr|headset|quest)\b.*\b(?:temperature|temp|hot|heat|overheating|warm)\b/.test(c)) {
+      this.caption(command, 'user');
+      const N = PV?.now(), heat = N?.heat || PV?.pressure;
+      const W = { nominal: 'cool and relaxed', fair: 'at a normal working temperature', serious: 'running hot. Closing a few holograms or camera screens will help it cool down', critical: 'too hot, and slowing itself down to cool. Say “close everything” and give it a minute' }[heat];
+      await say(W ? `The headset is ${W}, ${this.title}. That's its own heat signal; the exact degrees aren't readable from the browser.` : `The browser on this headset doesn't share its heat signal, ${this.title}, so I can't read the temperature. ${N?.fps ? `It's running at ${Math.round(N.fps)} frames a second, so it isn't struggling.` : ''}`);
+      return true;
+    }
     if (/\b(?:system|performance|gpu|cpu|frame ?rate|fps|memory|ram|resources?)\b.*\b(?:usage|doing|status|load|report|check|how|use|using)\b|^how (?:is|are) (?:the )?(?:system|headset|performance|you running)|^(?:system|performance) (?:status|report|check)$/.test(c)) {
       this.caption(command, 'user');
       const S = { ...(state.sys || {}), ...(PV?.now()?.fps && !state.sys?.fps ? { fps: PV.now().fps, target: PV.now().target } : {}), holos: all.map((h) => ({ name: h.spec.name, dots: h.dotCount() })), cams: this.ui.cams?.wall.screens.length || 0 }, dots = S.holos.reduce((n, h) => n + h.dots, 0);
       await say(`${S.fps ? `Running at ${Math.round(S.fps)} frames a second of ${S.target || 72}` : 'Still measuring the frame rate'}${S.memMB ? `, using ${Math.round(S.memMB)} megabytes of memory` : ''}. `
         + (S.holos?.length ? `${S.holos.length} hologram${S.holos.length > 1 ? 's' : ''} with ${Math.round(dots / 1000)} thousand dots` : 'No holograms up') + (S.cams ? ` and ${S.cams} camera screens.` : '.')
-        + (() => { const N = PV?.visible ? PV.now() : null; return N?.gpu != null ? ` The graphics chip spends ${N.gpu.toFixed(1)} milliseconds on each frame, about ${Math.round(N.gpuLoad * 100)} percent of the time it has. Temperature isn't readable from the browser, ${this.title}.` : ` The browser doesn't let me read the graphics chip's temperature, ${this.title}; ${PV?.visible ? (PV.timer ? 'its time per frame is still being measured.' : 'this browser has no GPU timer, so the frame rate is my gauge.') : 'say “show the performance monitor” to measure its time per frame, where the browser allows it.'}`; })());
+        + (() => { const N = PV?.now(); const HW = { nominal: 'cool', fair: 'at a normal temperature', serious: 'running hot', critical: 'too hot and slowing down' }[N?.heat]; return (N?.cpu != null ? ` The CPU is at ${Math.round(N.cpuLoad * 100)} percent of each frame.` : '') + (HW ? ` The headset is ${HW}.` : '') + (N?.battery != null ? ` Battery ${N.battery} percent${N.charging ? ', charging' : ''}.` : ''); })()
+        + (() => { const N = PV?.visible ? PV.now() : null; return N?.gpu != null ? ` The graphics chip spends ${N.gpu.toFixed(1)} milliseconds on each frame, about ${Math.round(N.gpuLoad * 100)} percent of the time it has. Exact degrees aren't readable from the browser, ${this.title}.` : ` The browser doesn't let me read the graphics chip's temperature, ${this.title}; ${PV?.visible ? (PV.timer ? 'its time per frame is still being measured.' : 'this browser has no GPU timer, so the frame rate is my gauge.') : 'say “show the performance monitor” to measure its time per frame, where the browser allows it.'}`; })());
       return true;
     }
     if (/\b(?:lower|reduce|decrease|cut|drop)\b.*\b(?:detail|particles?|particle density|dots|quality|rendering)\b|\b(?:optimi[sz]e|lighten)\b.*\b(?:rendering|performance|holograms?)\b/.test(c)) {
@@ -1187,7 +1197,7 @@ export class Assistant {
   /** The Earth, in colour, with a red pin where you are, turned so you face it. */
   async showGlobe() {
     const H = this.ui.holo, say = async (m) => { this.caption(m); await this.voice.speak(m); };
-    const h = H.show(H.earth());
+    const h = H.show(H.earth(), { keep: this.keepNext !== false }); // the Earth joins what's up
     if (h.spec.loc) { h.faceLocation(); h.select('you', true); h.selected = 'you'; }
     await say(h.spec.loc ? `Here is the Earth, ${this.title}. The red pin is you${h.spec.loc.label ? `, in ${h.spec.loc.label}` : ''}. Say “zoom in” to come closer.` : `Here is the Earth, ${this.title}. Allow location for this page and I'll pin where you are.`);
   }
