@@ -368,6 +368,7 @@ function start() {
       all: () => holo.items,
       close: (h) => holo.close(h),
       closeAll: () => holo.closeAll(),
+      resetPlaces: () => holo.resetPlaces(),
       save: (h) => holo.save(h),
       replace: (h, spec) => holo.replaceSpec(h, spec),
       builtIn: (name) => builtIn(name),
@@ -400,7 +401,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, camWall, get perfView() { return perfView; }, get bench() { return bench; }, get modelStage() { return modelStage; }, circuit, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { handFns: { handYaw, fistOf, palmPos, holoCarryStart, releaseHand }, holo, camWall, get perfView() { return perfView; }, get bench() { return bench; }, get modelStage() { return modelStage; }, circuit, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -847,13 +848,46 @@ function handPos(c, out) {
   if (c.userData.source?.hand && tip && th) return out.setFromMatrixPosition(tip.matrixWorld).add(_v.setFromMatrixPosition(th.matrixWorld)).multiplyScalar(0.5);
   return out.setFromMatrixPosition(c.matrixWorld);
 }
+const _hq = new THREE.Quaternion(), _hx = new THREE.Vector3();
+/** Which way your hand faces, around the vertical: turning it turns a hologram you're holding. */
+function handYaw(c) {
+  const w = c.userData.source?.hand ? c.userData.hand?.joints?.wrist : c;
+  if (!w) return null;
+  w.getWorldQuaternion(_hq); _hx.set(1, 0, 0).applyQuaternion(_hq);
+  return Math.atan2(-_hx.z, _hx.x);
+}
+/** The middle of your palm, for holding things in your fist. */
+function palmPos(c, out) {
+  const j = c.userData.hand?.joints, w = j?.wrist, m = j?.['middle-finger-metacarpal'];
+  if (!w || !m) return handPos(c, out);
+  return out.setFromMatrixPosition(w.matrixWorld).add(_v.setFromMatrixPosition(m.matrixWorld)).multiplyScalar(0.5);
+}
+/** A closed fist: the middle and ring fingertips curled in to the wrist. */
+function fistOf(c, was) {
+  const j = c.userData.hand?.joints, w = j?.wrist, a = j?.['middle-finger-tip'], b = j?.['ring-finger-tip'];
+  if (!w || !a || !b || w.visible === false) return false;
+  const wp = _hp2.setFromMatrixPosition(w.matrixWorld), d = Math.max(wp.distanceTo(_v.setFromMatrixPosition(a.matrixWorld)), wp.distanceTo(_v.setFromMatrixPosition(b.matrixWorld)));
+  return d < (was ? 0.12 : 0.095); // a little slack once closed, so it doesn't drop while you walk with it
+}
+const _hp2 = new THREE.Vector3();
+/** Pick up the hologram near your fist or controller grip: it follows your hand and turns as you turn it. */
+function holoCarryStart(c, pos, target) {
+  const h = target || holo.nearest(pos);
+  if (!h || c.userData.holoGrab) return false;
+  ensureAudio();
+  holo.grabStart(c.uuid, pos, { holo: h, part: null }, true, handYaw(c));
+  c.userData.holoGrab = true; c.userData.holoCarry = true;
+  pulse(c, 0.4, 40);
+  return true;
+}
+
 /** Letting go (pinch opened, trigger released). */
 function releaseHand(c) {
   const dr = c.userData.drag; c.userData.drag = null; dr?.region.onEnd?.();
   if (c.userData.labGrab) { c.userData.labGrab = false; labResult(bench.grabEnd(c.uuid)); return; }
   if (c.userData.modelGrab) { c.userData.modelGrab = false; const r = modelStage.grabEnd(c.uuid); if (r?.tap !== undefined && r) assistant.modelTap(r.tap); return; }
   if (!c.userData.holoGrab) return;
-  c.userData.holoGrab = false;
+  c.userData.holoGrab = false; c.userData.holoCarry = false; c.userData.fist = false;
   holoResult(holo.grabEnd(c.uuid));
 }
 function labResult(r) {
@@ -958,8 +992,13 @@ async function setupXR() {
     c.addEventListener('selectstart', () => { if (!c.userData.grab) press(c, c.userData.hit); });
     c.addEventListener('selectend', () => releaseHand(c));
     // Grip: squeeze while pointing at a panel to pick it up and move it; squeeze anywhere else to bring the dashboard in front of you.
-    c.addEventListener('squeezestart', () => { c.userData.squeeze = { t: performance.now(), panel: c.userData.hit?.panel || null }; });
+    c.addEventListener('squeezestart', () => {
+      // controller grip on a hologram (pointing at it, or holding the controller inside it): pick it up and carry it
+      if (!c.userData.source?.hand && (c.userData.hit?.holo ? holoCarryStart(c, handPos(c, _hp), c.userData.hit.holo) : holoCarryStart(c, handPos(c, _hp)))) return;
+      c.userData.squeeze = { t: performance.now(), panel: c.userData.hit?.panel || null };
+    });
     c.addEventListener('squeezeend', () => {
+      if (c.userData.holoCarry && !c.userData.source?.hand) return releaseHand(c);
       const sq = c.userData.squeeze; c.userData.squeeze = null;
       if (c.userData.grab) return grabEnd(c);
       if (sq && !sq.panel && performance.now() - sq.t < 600 && !(c.userData.source?.hand && !prefs.followMe)) grabStart(c); // quick squeeze on empty space: recenter (a hand making a fist never moves a locked dashboard)
@@ -1193,7 +1232,13 @@ function frame(t, xrFrame) {
         faceViewer(g.panel.mesh);
         if (g.panel === panels.location) placeGlobe();
       }
-      if (c.userData.holoGrab) holo.grabMove(c.uuid, handPos(c, _hp));
+      if (src.hand && c.userData.hand?.joints?.wrist) { // make a fist around a hologram to pick it up; open your hand to let go
+        const fist = fistOf(c, c.userData.fist);
+        if (fist && !c.userData.fist) { c.userData.fist = true; if (!c.userData.holoGrab && !c.userData.grab) holoCarryStart(c, palmPos(c, _hp)); }
+        else if (!fist && c.userData.fist) { c.userData.fist = false; if (c.userData.holoCarry) releaseHand(c); }
+      }
+      if (c.userData.holoGrab) holo.grabMove(c.uuid, c.userData.holoCarry && src.hand ? palmPos(c, _hp) : handPos(c, _hp), c.userData.holoCarry ? handYaw(c) : null,
+        c.userData.holoCarry && !src.hand ? -(src.gamepad?.axes?.[3] || 0) * (Math.abs(src.gamepad?.axes?.[3] || 0) > 0.2 ? dt * 0.8 : 0) : 0);
       if (c.userData.labGrab) bench.grabMove(c.uuid, handPos(c, _hp));
       if (c.userData.modelGrab) modelStage.grabMove(c.uuid, handPos(c, _hp));
       if (c.userData.drag) { // sliding along the hologram bar

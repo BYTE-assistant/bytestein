@@ -80,12 +80,13 @@ export class HoloStage {
   }
 
   // ----- hands
-  grabStart(id, worldPos, hit) {
+  grabStart(id, worldPos, hit, carry = false, yaw = null) {
     const h = hit.holo;
     this.setActive(h);
     h.autoSpin = false;
     const editPart = h.editing && hit.part && h.kind !== 'globe' && h.kind !== 'photo' ? h.groupOf(hit.part.id) : null;
     const g = { h, part: hit.part, start: worldPos.clone(), last: worldPos.clone(), t: performance.now(), moved: 0, mode: editPart ? 'part' : 'turn', grp: editPart };
+    if (carry && !editPart) { g.mode = 'carry'; g.offset = h.root.position.clone().sub(this.parent.worldToLocal(_a.copy(worldPos))); g.yaw0 = yaw; g.hy0 = h.yaw; h.moved = true; }
     this.grabs.set(id, g);
     const two = [...this.grabs.values()].filter((x) => x.h === h);
     if (two.length === 2) {
@@ -94,15 +95,19 @@ export class HoloStage {
       else { g1.mode = g2.mode = 'size'; h.twoStart = { d: g1.last.distanceTo(g2.last), size: h.size }; }
     }
   }
-  grabMove(id, worldPos) {
+  grabMove(id, worldPos, yaw = null, push = 0) {
     const g = this.grabs.get(id);
     if (!g) return;
     const h = g.h;
     const local = this.parent.worldToLocal(_a.copy(worldPos)), prev = this.parent.worldToLocal(_b.copy(g.last));
     g.moved += local.distanceTo(prev);
-    if (g.mode === 'turn' && g.moved < 0.012 && performance.now() - g.t > 700) { g.mode = 'carry'; g.offset = h.root.position.clone().sub(local); this.hooks.pulse?.(id); }
+    if (g.mode === 'turn' && g.moved < 0.012 && performance.now() - g.t > 400) { g.mode = 'carry'; g.offset = h.root.position.clone().sub(local); this.hooks.pulse?.(id); }
     if (g.mode === 'turn') h.setYaw(h.yaw + (local.x - prev.x) * 7);
-    else if (g.mode === 'carry') { h.root.position.copy(local).add(g.offset); h.moved = true; }
+    else if (g.mode === 'carry') {
+      if (push) g.offset.add(_b.copy(g.offset).setY(0).normalize().multiplyScalar(push)); // thumbstick: push it away or pull it closer
+      h.root.position.copy(local).add(g.offset); h.moved = true;
+      if (yaw != null && g.yaw0 != null) { let d = yaw - g.yaw0; d = Math.atan2(Math.sin(d), Math.cos(d)); h.setYaw(g.hy0 + d * 1.5); } // twist your wrist to turn it
+    }
     else if (g.mode === 'part') { // moving one part of your design
       const parent = g.grp.parent;
       const now = parent.worldToLocal(_a.copy(worldPos)), was = parent.worldToLocal(_b.copy(g.last));
@@ -143,6 +148,17 @@ export class HoloStage {
     return null;
   }
   grabbing() { return this.grabs.size > 0; }
+  /** The hologram your hand is inside or right next to, for grabbing with a fist. */
+  nearest(worldPos) {
+    let best = null, bd = Infinity;
+    for (const h of this.items) {
+      const box = (h._box ||= new THREE.Box3()).setFromObject(h.root, false), d = box.distanceToPoint(worldPos);
+      if (d < 0.12 && d < bd) { bd = d; best = h; }
+    }
+    return best;
+  }
+  /** "Put the holograms back": everything you moved returns to its place in front of you. */
+  resetPlaces() { for (const h of this.items) h.moved = false; this.place(); }
 
   /**
    * Life size: the hologram stands on the floor in front of you, at its real height (metres), upright whichever way you look.
