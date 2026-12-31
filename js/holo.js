@@ -204,7 +204,44 @@ export const builtIn = (name) => LANDMARKS.find((l) => l.re.test(String(name).tr
 
 // ------------------------------------------------------------------ the hologram
 const _box = new THREE.Box3(), _v = new THREE.Vector3(), _c = new THREE.Vector3();
-const BUDGET = 26000; // dots per hologram: detailed, and still light for the headset
+const BUDGET_MIN = 26000, BUDGET_MAX = 70000; // dots per hologram: more for detailed models, still light for the headset
+const budgetFor = (n) => Math.min(BUDGET_MAX, BUDGET_MIN + n * 350);
+
+/**
+ * Pictures of a design as solid shapes in its real colours, from the front, the side and three-quarters, so the AI
+ * can compare its model with photos of the real thing. Returns JPEG data addresses (null if WebGL isn't available).
+ */
+export function renderViews(spec, size = 512) {
+  let r;
+  try {
+    r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false, powerPreference: 'low-power' });
+    r.setSize(size, size, false); r.setPixelRatio(1);
+    const scene = new THREE.Scene(); scene.background = new THREE.Color('#dfe6ee');
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 5, 4); scene.add(sun);
+    const root = new THREE.Group(); scene.add(root);
+    for (const part of spec.parts || []) {
+      const m = new THREE.Mesh(geometryFor(part), new THREE.MeshStandardMaterial({ color: realOf(part), roughness: 0.75, metalness: 0.05, flatShading: true, side: THREE.DoubleSide }));
+      const [x = 0, y = 0, z = 0] = part.pos || [], [rx = 0, ry = 0, rz = 0] = part.rot || [];
+      m.position.set(x, y, z); m.rotation.set(rx * Math.PI / 180, ry * Math.PI / 180, rz * Math.PI / 180);
+      root.add(m);
+    }
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
+    const R = Math.max(sz.x, sz.y, sz.z) * 0.62 || 1;
+    const cam = new THREE.OrthographicCamera(-R, R, R, -R, 0.01, R * 20);
+    const out = [];
+    for (const [ax, label] of [[0, 'front'], [Math.PI / 2, 'right side'], [Math.PI / 4, 'three-quarter']]) {
+      cam.position.set(c.x + Math.sin(ax) * R * 6, c.y + (label === 'three-quarter' ? R * 2 : 0), c.z + Math.cos(ax) * R * 6);
+      cam.lookAt(c); cam.updateProjectionMatrix();
+      r.render(scene, cam);
+      out.push({ label, url: r.domElement.toDataURL('image/jpeg', 0.85) });
+    }
+    root.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    return out;
+  } catch (e) { console.warn('renderViews', e); return null; }
+  finally { r?.dispose(); r?.forceContextLoss?.(); }
+}
 
 export class Hologram {
   constructor(spec, { height = 0.34 } = {}) {
@@ -273,7 +310,7 @@ export class Hologram {
     const A = stats.reduce((s, x) => s + x.tri.total, 0) || 1, L = stats.reduce((s, x) => s + x.seg.total, 0) || 1;
     this.parts.forEach((grp, i) => {
       const part = specs[i], st = stats[i], real = realOf(part);
-      const nS = Math.max(40, Math.round(BUDGET * 0.6 * st.tri.total / A)), nE = st.seg.total > 0 ? Math.max(24, Math.round(BUDGET * 0.4 * st.seg.total / L)) : 0;
+      const B = budgetFor(specs.length), nS = Math.max(40, Math.round(B * 0.6 * st.tri.total / A)), nE = st.seg.total > 0 ? Math.max(24, Math.round(B * 0.4 * st.seg.total / L)) : 0;
       const pos = new Float32Array((nS + nE) * 3), col = new Float32Array((nS + nE) * 3);
       sampleTris(st.tri, nS, pos, 0); if (nE) sampleSegs(st.seg, nE, pos, nS);
       for (let j = 0; j < nS + nE; j++) col.set([real.r, real.g, real.b], j * 3);

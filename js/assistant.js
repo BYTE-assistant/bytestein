@@ -371,18 +371,35 @@ export class Assistant {
       // a person (or a character): made from a real picture, as dots
       const info = await Promise.race([lookup(what).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 4000))]);
       if (info?.person && info.images.length) { this.subject = { ...info, query: what }; this.subjectPick = 0; await this.photoHologram(this.subject, 0); return; }
-      // the real thing: its photo and what Wikipedia says about it, so the model is built to the dot, not guessed
+      // the real thing: its photos and what Wikipedia says about it, so the model is built to the dot, not guessed
       this.status('STUDYING THE REAL ONE');
-      const photo = info?.images?.find((i) => i.main) || info?.images?.[0];
-      const image = photo ? await Promise.race([imageData(photo.url), new Promise((ok) => setTimeout(() => ok(null), 5000))]) : null;
+      const pics = (info?.images || []).filter((i) => !/\.svg/i.test(i.url));
+      const ordered = [...pics.filter((i) => i.main), ...pics.filter((i) => !i.main)].slice(0, 3);
+      const images = (await Promise.all(ordered.map((i) => Promise.race([imageData(i.url), new Promise((ok) => setTimeout(() => ok(null), 6000))])))).filter(Boolean);
       if (info?.images?.length) this.ui.openWindow('gallery', { title: info.title, images: info.images, text: info.description ? info.description[0].toUpperCase() + info.description.slice(1) + '.' : '' });
-      this.status('BUILDING THE HOLOGRAM');
-      const s2 = await H.design({ request: `${info?.title || what} (a real thing or place: reproduce the real one exactly, with its real proportions)`,
-        reference: info ? { image, text: [info.title, info.description, info.extract].filter(Boolean).join('. ') } : null });
-      this.ui.closeWindow?.();
+      const subject = info?.title || what.replace(/^(the|a|an)\s+/i, '').replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+      const reference = info ? { images, text: [info.title, info.description, info.extract].filter(Boolean).join('. ') } : null;
+      const first = `Give me a minute or two, ${this.title}. I'm building ${subject} from the real thing and checking it against photos as I go.`;
+      this.caption(first); this.voice.speak(first);
+      this.status('DESIGNING · STEP 1 OF 3');
+      let s2 = await H.design({ request: `${subject} (a real thing or place: reproduce the real one exactly, with its real proportions)`, reference });
       s2.kind = 'landmark';
-      H.show(s2, { keep: this.keepNext });
-      await say(s2.say || `Here is ${s2.name}, ${this.title}.`);
+      this.ui.closeWindow?.();
+      let h = H.show(s2, { keep: this.keepNext });
+      // check it against the real thing and fix it, twice: each round sees pictures of the model next to the photos
+      for (let round = 1; round <= 2; round++) {
+        const views = H.views?.(s2);
+        if (!views) break;
+        this.status(`COMPARING WITH THE REAL ONE · STEP ${round + 1} OF 3`);
+        try {
+          const better = await H.design({ request: subject, current: s2, reference, views });
+          better.kind = 'landmark';
+          if (!better.parts?.length || better.parts.length < s2.parts.length * 0.7) break; // never swap for a simpler model
+          s2 = { ...better, id: s2.id };
+          if (h && H.all().includes(h)) H.replace(h, s2); else h = H.show(s2, { keep: this.keepNext });
+        } catch (e) { console.warn('refine', e); break; }
+      }
+      await say(`Here is ${s2.name}, ${this.title}, checked against the real one. Turn it with your hands, or ask me about any part.`);
     } catch (e) { await say(e.message); } finally { this.status(''); if (state.assistant === 'thinking') set({ assistant: 'listening' }); }
   }
 
@@ -398,6 +415,15 @@ export class Assistant {
       const spec = await H.design({ request: `An idea Mahdi described in his own words: “${text}”. Turn it into a clear, good-looking 3D model of what he means.` });
       spec.kind = 'idea'; spec.notes = text;
       const h = H.show(spec);
+      // one round of checking: pictures of the model against what he described
+      const views = H.views?.(spec);
+      if (views) {
+        this.status('CHECKING IT AGAINST YOUR IDEA');
+        try {
+          const better = await H.design({ request: `the idea Mahdi described: “${text}” (check every detail he gave is there and right)`, current: spec, views });
+          if (better.parts?.length >= spec.parts.length * 0.7) { Object.assign(spec, better, { kind: 'idea', notes: text, id: spec.id }); H.replace(h, spec); }
+        } catch (e) { console.warn('refine idea', e); }
+      }
       H.save(h); // ideas are kept straight away
       await say(`${spec.say || `Here is your idea, ${this.title}.`} It's saved in your projects.`);
     } catch (e) { await say(e.message); } finally { this.status(''); if (state.assistant === 'thinking') set({ assistant: 'listening' }); }

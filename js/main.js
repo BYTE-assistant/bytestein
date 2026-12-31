@@ -14,7 +14,7 @@ import { state, set, prefs, savePrefs, on } from './state.js';
 import { get, post, getKey, setKey, ApiError, setLocalMode } from './api.js';
 import { keys as localKeys, saveKeys, ready as localReady, takeSetupFromHash, restoreKeys, setHoloContext, designHologram } from './local.js';
 import { HoloStage } from './holostage.js';
-import { builtIn, mergeSpecs, earthSpec } from './holo.js';
+import { builtIn, mergeSpecs, earthSpec, renderViews } from './holo.js';
 import { Console, MuteButton } from './console.js';
 import * as projects from './projects.js';
 import { initBattery, initLocation, initCamera, readScene, screenTime } from './device.js';
@@ -352,6 +352,7 @@ function start() {
       builtIn: (name) => builtIn(name),
       merge: (a, b) => mergeSpecs(a, b),
       design: (o) => designHologram(o),
+      views: (spec) => renderViews(spec),
       projects,
       designs: () => consoleBar.h.designs(),
       earth: () => earthSpec(youAre()),
