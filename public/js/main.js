@@ -7,7 +7,7 @@ import { ParticleSphere } from './sphere.js';
 import { Globe } from './globe.js';
 import { MicWave } from './wave.js';
 import { buildHeadset, PHOTO_ANGLE } from './headset.js';
-import { Windows } from './windows.js';
+import { WindowSet } from './windows.js';
 import { Voice } from './voice.js';
 import { Assistant } from './assistant.js';
 import { state, set, prefs, savePrefs, on } from './state.js';
@@ -263,8 +263,9 @@ function start() {
   dash.add(headset);
 
   voice = new Voice({ onUtterance: (t, e) => assistant.onUtterance(t, e), onBargeIn: () => assistant.onBargeIn() });
-  windows = new Windows({
+  windows = new WindowSet({
     get assistant() { return assistant; },
+    stats: () => perfView,
     showMap: () => showMap(),
     voice,
     applyTheme,
@@ -283,8 +284,7 @@ function start() {
     confirmLocal,
     setupCalls: () => setupCalls(),
     askKeys: () => (state.xr.active ? assistant.caption('To type your keys, exit mixed reality: press the Meta button, then open Settings → Keys on the page.') : askKeys().then(() => windows.refresh())),
-  });
-  dash.add(windows.panel.mesh);
+  }, dash);
   holo = new HoloStage(dash, {
     onAction: (a, h) => assistant.holoAction(a, h),
     pulse: (id) => { const c = controllers.find((x) => x.uuid === id); if (c) pulse(c, 0.5, 40); },
@@ -292,7 +292,8 @@ function start() {
   camWall = new CamWall(dash); // public city cameras round the Earth
   bench = new LabBench(dash); // the electronics lab
   modelStage = new ModelStage(dash); // 3D modelling by voice
-  perfView = new PerfView(dash, renderer); // the performance monitor
+  perfView = new PerfView(dash, renderer); // System Stats
+  perfView.onShow = () => windows.place();
   // the console and the mute button
   const youAre = () => { const L = state.location; return L && !L.error && L.lat != null ? { lat: L.lat, lon: L.lon, label: [L.address?.place, L.address?.street, L.label].filter(Boolean).join(', ') || L.label || '' } : null; };
   const designList = () => {
@@ -347,12 +348,14 @@ function start() {
     showMap: (z) => showMap(z),
     lock: (on) => setLocked(on),
     mapOpen: () => windows.view === 'map',
-    slideEditor: () => (windows.view === 'slides' && typeof windows.data.editor === 'object' ? windows.data.editor : null),
+    slideEditor: () => { const w = windows.get('slides'); return w && typeof w.data.editor === 'object' ? w.data.editor : null; },
     refreshWindow: () => windows.refresh(),
     mapZoom: (d) => windows.map.zoomBy(d),
     // by voice a window always opens (or stays open); only the nav buttons toggle
-    openWindow: (id, params = {}) => (windows.view === id ? windows.open(id, { ...windows.params, ...params }) : openWindow(id, params)),
+    openWindow: (id, params = {}) => (windows.showing(id) ? windows.open(id, { ...windows.get(id).params, ...params }) : openWindow(id, params)),
     closeWindow: () => windows.close(),
+    closeAllWindows: () => windows.closeAll(),
+    windowAt: () => (windows.anyOpen ? windows.at || 0 : 0),
     notifyFiles: (files) => windows.showCard({ title: 'Created in Files', items: files.map((f) => ({ title: f.title || f.path, subtitle: `${f.type.toUpperCase()} · Files/${f.path}`, path: f.path })) }),
     runAction: (a) => runAction(a),
     openExternal: (url) => openExternal(url),
@@ -397,7 +400,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, camWall, get bench() { return bench; }, get modelStage() { return modelStage; }, circuit, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, camWall, get perfView() { return perfView; }, get bench() { return bench; }, get modelStage() { return modelStage; }, circuit, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -413,21 +416,21 @@ function start() {
   on('usage', () => dirty('screen'));
   on('weather', () => dirty('screen'));
   on('tz', () => { dirty('clock', 'screen'); applyTheme(); }); // the clock follows your location's time zone
-  on('voiceLock', (v) => { if (windows.view === 'settings') windows.refresh(); if (v?.status === 'rejected' && !prefs.voiceOnly) assistant.caption('That didn’t sound like you, so I ignored it.'); });
+  on('voiceLock', (v) => { if (windows.showing('settings')) windows.refresh(); if (v?.status === 'rejected' && !prefs.voiceOnly) assistant.caption('That didn’t sound like you, so I ignored it.'); });
   on('location', (L) => { dirty('location', 'screen'); globe.setLocation(L && !L.error ? L.lat : null, L?.lon);
-    windows.map.setMe(L && !L.error ? L.lat : null, L?.lon, L?.accuracy); if (windows.view === 'map') windows.refresh(); });
+    windows.list.forEach((w) => w.map.setMe(L && !L.error ? L.lat : null, L?.lon, L?.accuracy)); if (windows.showing('map')) windows.refresh(); });
   on('messages', () => dirty('messages'));
-  on('todos', () => { dirty('messages'); if (windows.view === 'todos') windows.refresh(); });
-  on('music', (m) => { panels.nowplaying.mesh.visible = !!m && !state.sleep; dirty('nowplaying'); if (windows.view === 'music') windows.refresh(); });
-  on('playlists', () => { if (windows.view === 'music') windows.refresh(); });
-  on('weather', () => { if (windows.view === 'weather') windows.refresh(); });
+  on('todos', () => { dirty('messages'); if (windows.showing('todos')) windows.refresh(); });
+  on('music', (m) => { panels.nowplaying.mesh.visible = !!m && !state.sleep; dirty('nowplaying'); if (windows.showing('music')) windows.refresh(); });
+  on('playlists', () => { if (windows.showing('music')) windows.refresh(); });
+  on('weather', () => { if (windows.showing('weather')) windows.refresh(); });
   on('travel', () => { dirty('travel'); applyTravel(); });
   // a playlist link opened as …/bytestein/#playlist=<link>&name=<name>
-  const fromLink = (delay) => { const added = music.addFromHash(); if (added) setTimeout(() => { assistant.caption(`Playlist “${added}” added. Say “play my ${added} playlist”.`); if (windows.view === 'music') windows.refresh(); }, delay); };
+  const fromLink = (delay) => { const added = music.addFromHash(); if (added) setTimeout(() => { assistant.caption(`Playlist “${added}” added. Say “play my ${added} playlist”.`); if (windows.showing('music')) windows.refresh(); }, delay); };
   fromLink(1500);
   addEventListener('hashchange', () => fromLink(0));
-  on('calendar', () => { if (windows.view === 'calendar') windows.refresh(); });
-  projects.onChange(() => { if (windows.view === 'projects') windows.refresh(); });
+  on('calendar', () => { if (windows.showing('calendar')) windows.refresh(); });
+  projects.onChange(() => { if (windows.showing('projects')) windows.refresh(); });
   window.addEventListener('bytestein:music', (e) => { assistant.caption(e.detail); voice.speak(e.detail); if (/Tap the play/.test(e.detail)) windows.open('music'); });
   on('xr', () => dirty('passthrough'));
   on('camera', () => dirty('passthrough'));
@@ -435,7 +438,7 @@ function start() {
   on('status', () => dirty('caption'));
   on('assistant', (s) => { sphere.setState(state.sleep ? 'sleep' : s); dirty('mic'); });
   on('window', () => dirty('nav'));
-  on('pending', () => windows.view === 'confirm' && windows.refresh());
+  on('pending', () => windows.showing('confirm') && windows.refresh());
   on('prefs', () => { dirty('mic', 'location'); windows.refresh(); });
   on('sleep', () => sphere.setState(state.sleep ? 'sleep' : state.assistant));
   let lastMinute = -1;
@@ -474,7 +477,7 @@ function layout() {
   // move your head. In the flat view panels keep the reference's gentle perspective.
   const tilt = xr ? 1 : 0.12;
   Object.values(panels).forEach((p) => p.layout(R, s, tilt));
-  windows.panel.layout(xr ? (near ? R - 0.05 : R - 0.2) : Math.max(1.0, R - 0.3), s, tilt);
+  windows.layout(xr ? (near ? R - 0.05 : R - 0.2) : Math.max(1.0, R - 0.3), s, tilt);
   const place = xr ? placementXR : placement;
   const sp = LAYOUT.sphere, a = place(sp.cx, sp.cy, R, s);
   sphere.group.position.copy(a.position);
@@ -486,7 +489,7 @@ function layout() {
   headset.scale.setScalar(hs.w * b.pxToM * 0.7);
   // panels you moved with a controller stay where you put them (headset only)
   if (xr && !near) for (const [id, m] of Object.entries(prefs.moved || {})) {
-    const p = id === 'window' ? windows.panel : panels[id];
+    const p = id === 'window' ? windows.primary.panel : panels[id];
     if (p && Array.isArray(m)) { p.mesh.position.set(m[0], m[1], m[2]); p.mesh.rotation.set(0, m[3], 0); }
   }
   placeGlobe();
@@ -606,10 +609,11 @@ async function travel(cmd, place) {
 /** Open the Map and fly from the whole world down to where you are. */
 function showMap(zoom = 17) {
   const L = state.location;
-  if (L && !L.error) windows.map.setMe(L.lat, L.lon, L.accuracy);
-  windows.map.zoom = 3; // start from the whole world every time
-  if (windows.view !== 'map') windows.open('map'); else windows.refresh();
-  windows.map.flyToMe(zoom);
+  const w = windows.pick('map'); // the window that will show it
+  if (L && !L.error) w.map.setMe(L.lat, L.lon, L.accuracy);
+  w.map.zoom = 3; // start from the whole world every time
+  if (w.view !== 'map') windows.open('map'); else w.refresh();
+  w.map.flyToMe(zoom);
 }
 
 // ------------------------------------------------------------------ windows / actions
@@ -617,7 +621,7 @@ function openWindow(id, params = {}) {
   if (state.travel && id !== 'card') travel('home'); // a window brings you back to the dashboard first
   if (state.sleep && id !== 'briefing') assistant.wake(false);
   if (id === 'settings' && params.tab) windows.open('settings', { tab: params.tab });
-  else if (windows.view === id && !Object.keys(params).length && id !== 'card') windows.close();
+  else if (windows.showing(id) && !Object.keys(params).length && id !== 'card') windows.closeView(id);
   else windows.open(id, params);
 }
 
@@ -797,7 +801,7 @@ const _plane = new THREE.Plane();
 
 function hitTest(ray) {
   raycaster.ray.copy(ray);
-  const meshes = [windows.panel.mesh, consoleBar.mesh, muteBtn.mesh, ...Object.values(panels).map((p) => p.mesh)].filter((m) => m.visible && m.material.opacity > 0.15);
+  const meshes = [...windows.list.map((w) => w.panel.mesh), consoleBar.mesh, muteBtn.mesh, ...Object.values(panels).map((p) => p.mesh)].filter((m) => m.visible && m.material.opacity > 0.15);
   const hits = raycaster.intersectObjects(meshes, false);
   for (const h of hits) {
     const p = h.object.userData.panel;
@@ -867,6 +871,7 @@ function activate(hit) {
   if (!hit) return;
   if (hit.sphere) { assistant.tap(); return; }
   if (hit.cam) { assistant.camTap(hit.cam); return; }
+  windows.focusOn(hit.panel); // the window you touch is the one "close it" and "scroll down" mean
   if (hit.region?.onClick) { hit.region.onClick(); hit.panel.dirty = true; }
 }
 
@@ -1036,7 +1041,7 @@ function onSessionEnd() {
 
 // ------------------------------------------------------------------ moving panels with the controllers
 const _pinchV = new THREE.Vector3();
-const MOVABLE = () => [...Object.entries(panels), ['window', windows.panel]];
+const MOVABLE = () => [...Object.entries(panels), ['window', windows.primary.panel]];
 function grabStart(c) {
   const hit = c.userData.hit;
   if (!state.xr.active) return;
@@ -1148,6 +1153,7 @@ function followHead(dt, pointing, holding) {
 }
 let lastMicKey = '', lastTheme = null;
 function frame(t, xrFrame) {
+  perfView?.frameStart();
   clock.update(t);
   const dt = Math.min(0.05, clock.getDelta());
   const time = clock.getElapsed();
@@ -1210,7 +1216,7 @@ function frame(t, xrFrame) {
           if (!touched) press(c, hit);
           // pinching the glass of a panel (not a button) and holding it picks the panel up
           c.userData.pinchHold = hit?.panel && !hit.region ? { t: performance.now(), panel: hit.panel } : null;
-          c.userData.pinchY = tip.getWorldPosition(_pinchV).y; c.userData.pinchScroll = hit?.panel === windows.panel ? 0 : null;
+          c.userData.pinchY = tip.getWorldPosition(_pinchV).y; c.userData.pinchWin = windows.owner(hit?.panel); c.userData.pinchScroll = c.userData.pinchWin ? 0 : null;
         } else if (c.userData.pinched && d > 0.03) {
           c.userData.pinched = false; c.userData.pinchHold = null;
           releaseHand(c);
@@ -1221,7 +1227,7 @@ function frame(t, xrFrame) {
           const yNow = tip.getWorldPosition(_pinchV).y, dy = yNow - c.userData.pinchY;
           c.userData.pinchY = yNow;
           c.userData.pinchScroll += Math.abs(dy);
-          if (c.userData.pinchScroll > 0.015) { c.userData.pinchHold = null; windows.scrollBy(dy * 1800); }
+          if (c.userData.pinchScroll > 0.015) { c.userData.pinchHold = null; c.userData.pinchWin.scrollBy(dy * 1800); }
         }
         const ph = c.userData.pinchHold;
         if (c.userData.pinched && ph && !c.userData.grab && performance.now() - ph.t > 1000) { c.userData.pinchHold = null; if (hit?.panel === ph.panel) grabStart(c); }
@@ -1229,7 +1235,7 @@ function frame(t, xrFrame) {
       }
       if (src.hand && tip) hands.push({ pos: new THREE.Vector3().setFromMatrixPosition(tip.matrixWorld), strength: 1 });
       const gp = src.gamepad;
-      if (gp && !g && windows.view && Math.abs(gp.axes[3] || 0) > 0.2) windows.scrollBy((gp.axes[3] || 0) * 14);
+      if (gp && !g && windows.view && Math.abs(gp.axes[3] || 0) > 0.2) (windows.owner(c.userData.hit?.panel) || windows.focus).scrollBy((gp.axes[3] || 0) * 14);
     }
     if (nh !== state.xr.hands || nc !== state.xr.controllers) {
       const wasNear = state.xr.hands > 0 && !state.xr.controllers;
@@ -1283,7 +1289,7 @@ function frame(t, xrFrame) {
   }
 
   // window open: sphere recedes
-  const op = windows.view && spawn.v > 0.5 ? 0.25 : 1;
+  const op = windows.anyOpen && spawn.v > 0.5 ? 0.25 : 1;
   sphere.uniforms.uOpacity.value += (op - sphere.uniforms.uOpacity.value) * 0.1;
 
   const level = state.assistant === 'speaking' ? voice.speakLevel() : state.mic.level;
@@ -1314,11 +1320,13 @@ function frame(t, xrFrame) {
   const micKey = `${state.mic.available}|${state.mic.active}|${state.mic.error}|${prefs.micMuted}|${state.sleep}`;
   if (micKey !== lastMicKey) { lastMicKey = micKey; panels.mic.dirty = true; }
   const T = (state.xr.active && THEMES[state.effectiveTheme + 'XR']) || THEMES[state.effectiveTheme];
-  if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); Object.values(panels).forEach((p) => { p.dirty = true; }); windows.panel.dirty = true; sphere.setBacking(T.name === 'light' && state.xr.active ? 0.9 : 0); }
+  if (T !== lastTheme) { lastTheme = T; micWave.setTheme(T); Object.values(panels).forEach((p) => { p.dirty = true; }); windows.list.forEach((w) => { w.panel.dirty = true; }); sphere.setBacking(T.name === 'light' && state.xr.active ? 0.9 : 0); }
   for (const p of Object.values(panels)) if (p.dirty && p.mesh.visible) p.redraw(T);
-  if (windows.panel.dirty && windows.view) windows.panel.redraw(T);
-  if (windows.wx.mesh.visible) windows.wx.update(dt, windows.panel.material.opacity);
-  if (windows.map.mesh.visible) windows.map.update(dt, windows.panel.material.opacity);
+  for (const w of windows.list) {
+    if (w.panel.dirty && w.view) w.panel.redraw(T);
+    if (w.wx.mesh.visible) w.wx.update(dt, w.panel.material.opacity);
+    if (w.map.mesh.visible) w.map.update(dt, w.panel.material.opacity);
+  }
   perfView.beginFrame();
   renderer.render(scene, camera);
   perfView.endFrame(state.sys);

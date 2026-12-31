@@ -88,6 +88,7 @@ export class Windows {
     this.panel.setVisible(true);
     this.panel.dirty = true;
     this.load(view, params);
+    this.h.onOpen?.(this);
   }
 
   back() {
@@ -104,6 +105,7 @@ export class Windows {
     this.stack = [];
     set({ window: null });
     this.panel.setVisible(false);
+    this.h.onClose?.(this);
   }
 
   refresh() { this.panel.dirty = true; }
@@ -1132,5 +1134,78 @@ export class Windows {
     if (!d.items.length) return this.para(ctx, T, p, 'No pending reminders. Try “Byte, remind me at 6 PM to call the bank.”', y);
     d.items.forEach((r, i) => { y = this.row(ctx, T, p, 'rr' + i, y, { iconName: 'bell', title: r.text, subtitle: new Date(r.due).toLocaleString([], { timeZone: zone() }), h: 44 }); });
     return y;
+  }
+}
+
+/**
+ * Up to three windows side by side: "open the weather", then "open my calendar", and both stay up.
+ * Speaks the same language as a single Windows (view, open, close, refresh…), aimed at the one you used last.
+ */
+const MAX_WINDOWS = 3;
+export class WindowSet {
+  constructor(hooks, parent) {
+    this.hooks = hooks; this.parent = parent; this.list = []; this.seq = 0; this.lay = null;
+    this.focus = this.add();
+  }
+  add() {
+    const h = Object.create(this.hooks); // the shared hooks, plus word back to the set
+    h.onOpen = (w) => this.opened(w);
+    h.onClose = (w) => this.closed(w);
+    const w = new Windows(h);
+    w.order = 0;
+    this.list.push(w);
+    this.parent?.add(w.panel.mesh);
+    if (this.lay) w.panel.layout(...this.lay);
+    return w;
+  }
+  get primary() { return this.list[0]; }
+  get panel() { return this.focus.panel; }
+  get view() { return this.focus.view; }
+  get params() { return this.focus.params; }
+  get data() { return this.focus.data; }
+  get stack() { return this.focus.stack; }
+  get map() { return (this.get('map') || this.focus).map; }
+  get wx() { return this.focus.wx; }
+  get openList() { return this.list.filter((w) => w.view); }
+  get anyOpen() { return this.list.some((w) => w.view); }
+  /** The window showing this view, if one is. */
+  get(view) { return this.list.find((w) => w.view === view) || null; }
+  showing(view) { return !!this.get(view); }
+  owner(panel) { return panel ? this.list.find((w) => w.panel === panel) || null : null; }
+  focusOn(panel) { const w = this.owner(panel); if (w && w.view) { this.focus = w; w.order = ++this.seq; this.at = performance.now(); set({ window: w.view }); } }
+
+  pick(view, opts = {}) {
+    let w = this.get(view);
+    if (!w && opts.push && this.focus.view) w = this.focus; // going deeper inside the same window
+    if (!w) w = !this.focus.view ? this.focus : this.list.find((x) => !x.view);
+    if (!w && this.list.length < MAX_WINDOWS) w = this.add();
+    if (!w) w = this.openList.reduce((a, b) => (a.order <= b.order ? a : b)); // all three are up: the one used longest ago makes way
+    return w;
+  }
+  open(view, params = {}, opts = {}) { const w = this.pick(view, opts); this.focus = w; w.open(view, params, opts); }
+  showCard(card) { const w = this.pick('card'); this.focus = w; w.showCard(card); }
+  close() { this.focus.view && this.focus.close(); }
+  closeView(view) { this.get(view)?.close(); }
+  closeAll() { for (const w of this.list) if (w.view) w.close(); }
+  back() { return this.focus.back(); }
+  load(view, params) { return this.focus.load(view, params); }
+  scrollBy(dy) { return this.focus.scrollBy(dy); }
+  refresh() { for (const w of this.list) if (w.view) w.refresh(); }
+
+  opened(w) { w.order = ++this.seq; this.focus = w; this.at = performance.now(); set({ window: w.view }); this.place(); }
+  closed(w) {
+    if (this.focus === w) { const o = this.openList; this.focus = o.length ? o.reduce((a, b) => (a.order >= b.order ? a : b)) : w; }
+    set({ window: this.focus.view }); this.place();
+  }
+  layout(R, s, tilt) { this.lay = [R, s, tilt]; this.place(); }
+  /** One window sits in the middle; two split left and right; three make a row around you. */
+  place() {
+    if (!this.lay) return;
+    const open = this.openList, stats = this.hooks.stats?.(), n = open.length + (stats?.visible ? 1 : 0); // System Stats takes a place in the row too
+    const cx = (i) => WIN.x + WIN.w / 2 + (i - (n - 1) / 2) * 540, left = (i) => cx(i) - WIN.w / 2;
+    this.list.forEach((w) => { const i = open.indexOf(w); w.panel.x = i < 0 ? WIN.x : left(i); w.panel.layout(...this.lay); });
+    if (stats?.visible && open.length) { const [R, s, tilt] = this.lay; stats.slot(cx(n - 1), WIN.y + 156, R, s, tilt >= 1); } // alone, it keeps its own spot to the right
+    else if (stats?.slotted) { stats.slotted = false; if (stats.visible) stats.place(); }
+    this.hooks.placed?.();
   }
 }
