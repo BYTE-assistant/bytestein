@@ -8,6 +8,7 @@ import { Globe } from './globe.js';
 import { MicWave } from './wave.js';
 import { buildHeadset, PHOTO_ANGLE } from './headset.js';
 import { WindowSet } from './windows.js';
+import { Hair } from './hair.js';
 import { Voice } from './voice.js';
 import { Assistant } from './assistant.js';
 import { state, set, prefs, savePrefs, on } from './state.js';
@@ -125,7 +126,7 @@ function applySpawn() {
   headset.visible = all && !state.sleep && !state.travel;
 }
 let travelSphere;
-let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn, camWall, bench, modelStage, perfView;
+let hair, renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn, camWall, bench, modelStage, perfView;
 let designCache = null, holoWasOpen = false;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
@@ -292,6 +293,8 @@ function start() {
   camWall = new CamWall(dash); // public city cameras round the Earth
   bench = new LabBench(dash); // the electronics lab
   modelStage = new ModelStage(dash); // 3D modelling by voice
+  hair = new Hair(scene, camera); // One For All
+  hair.onTaken = () => assistant.hairTaken?.();
   perfView = new PerfView(dash, renderer); // System Stats
   perfView.onShow = () => windows.place();
   // the console and the mute button
@@ -335,6 +338,7 @@ function start() {
   dash.add(muteBtn.mesh);
   on('location', () => { const L = youAre(); for (const h of holo.items) if (h.kind === 'globe') h.setLocation(L); });
   setHoloContext(() => {
+    if (assistant.hero) return assistant.heroContext();
     const h = holo.active;
     if (!h) return '';
     const sel = h.selectedPart();
@@ -369,6 +373,7 @@ function start() {
       close: (h) => holo.close(h),
       closeAll: () => holo.closeAll(),
       resetPlaces: () => holo.resetPlaces(),
+      hair: () => hair,
       save: (h) => holo.save(h),
       replace: (h, spec) => holo.replaceSpec(h, spec),
       builtIn: (name) => builtIn(name),
@@ -1372,6 +1377,9 @@ function frame(t, xrFrame) {
     if (w.wx.mesh.visible) w.wx.update(dt, w.panel.material.opacity);
     if (w.map.mesh.visible) w.map.update(dt, w.panel.material.opacity);
   }
+  hair.update(dt);
+  const hero = assistant.hero?.h; // the live hologram glows with every word he says
+  if (hero && holo.items.includes(hero)) hero.bright = 1.15 + (state.assistant === 'speaking' ? voice.speakLevel() * 1.1 : 0.08 * Math.sin(time * 1.4));
   perfView.beginFrame();
   renderer.render(scene, camera);
   perfView.endFrame(state.sys);
