@@ -10,7 +10,9 @@ import * as calendar from './calendar.js';
 import * as timers from './timers.js';
 import * as calls from './calls.js';
 import * as lock from './voicelock.js';
-import { keys as localKeys, subjectSpecs, visibleFraction, designCircuit, writeSketch } from './local.js';
+import { keys as localKeys, subjectSpecs, visibleFraction, designCircuit, writeSketch, designModel, saveMade, shopParts, shopPick, shopSheet } from './local.js';
+import { catalogues, labParts, priceList, usd, SHOPS } from './shop.js';
+import { newModel, applyOps, cleanShape, COLOURS as MODEL_COLOURS, DENSITY } from './modeller.js';
 import { lookup, factsFrom, imageData } from './media.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
@@ -92,7 +94,10 @@ export class Assistant {
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
     if (await this.panelsCommand(command)) return; // "spawn the panels" / "hide the panels"
     if (await this.perfCommand(command)) return; // "how is the system doing", "lower the detail", "bring back what I closed"
+    if (await this.shopCommand(command)) return; // shopping lists with real prices: "what would this circuit cost?"
+    if (this.focus === 'model' && await this.modelCommand(command)) return; // 3D modelling: "make a cube", "round the edges", "make it hollow"
     if (await this.labCommand(command)) return; // the electronics lab: "open the electronics lab", "add a red LED", "why isn't it lit?"
+    if (this.focus !== 'model' && await this.modelCommand(command)) return;
     if (await this.cameraCommand(command)) return; // "show me cameras in Tokyo", "close the cameras"
     if (await this.placeCommand(command)) return; // "show me Japan", "zoom into Tokyo": the Earth turns to it
     if (await this.holoCommand?.(command)) return; // holograms and ideas
@@ -231,6 +236,7 @@ export class Assistant {
     this.ui.holo?.closeAll?.();
     this.ui.cams?.wall.closeAll();
     this.ui.lab?.bench().closeAll(); // benches are saved; "open the lab" brings them back
+    this.ui.model?.().close(); // the model is saved too
     this.ui.spawnPanels(false);
     this.ui.closeWindow?.();
     if (state.travel) this.ui.travel('home');
@@ -497,6 +503,8 @@ export class Assistant {
       return true;
     }
     // anything else about parts and wiring: the AI plans the changes, the simulator checks them
+    this.focus = 'lab';
+    if ((this.ui.model?.().open || /\b(?:cube|cuboid|cylinder|sphere|ball|cone|torus|donut|pyramid|wedge|3d model|3d print\w*|stl|cad)\b/.test(c)) && !/\b(?:led|leds|resistor|arduino|uno|nano|mega|esp32|raspberry|button|battery|pin|breadboard|circuit|potentiometer|buzzer|diode|capacitor|rail|gnd|5v|wire)\b/.test(c)) return false;
     if (!/\b(?:add|put|place|connect|wire|plug|remove|take out|delete|move|build|make|create|design|replace|change|swap|use|insert|led|leds|resistor|arduino|uno|nano|mega|esp32|raspberry|button|battery|pin|breadboard|circuit|potentiometer|pot|buzzer|diode|capacitor|rail|ground|gnd|5v|volts?|ohms?|traffic light)\b/.test(c)) return false;
     user(); this.status('Planning the circuit…');
     try {
@@ -512,6 +520,134 @@ export class Assistant {
     finally { this.status(''); }
     return true;
   }
+  // ------------------------------------------------------------ 3D modelling
+  async modelCommand(command) {
+    const getStage = this.ui.model; if (!getStage) return false;
+    const M = getStage(), c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
+    const say = async (m) => { this.caption(m); await this.voice.speak(unitsSpoken(m.replace(/(\d) ?cm³/g, '$1 cubic centimetres'))); };
+    const user = () => this.caption(command, 'user');
+    const SHAPES = '(cube|box|block|plate|cylinder|disc|disk|rod|tube|pipe|sphere|ball|cone|torus|ring|donut|pyramid|wedge|hexagonal prism|hex prism)';
+    const toMm = (v, u) => +v * (/^c/.test(u || '') ? 10 : /^m(?!m|il)/.test(u || '') && !/^mm|^milli/.test(u) ? 1000 : /^in/.test(u || '') ? 25.4 : 1);
+    // opening / closing
+    if (/^(?:open|show|start) (?:the )?(?:3d )?(?:modell?er|modell?ing|cad)(?: (?:studio|workspace|mode))?$/.test(c)) { user(); if (!M.open) M.start(M.saved()[0] || newModel()); this.focus = 'model'; await say(`The modelling stage is ready, ${this.title}. Tell me a shape: a cube, a 60 millimetre cylinder, anything.`); return true; }
+    let m = c.match(new RegExp(`^(?:create|make|build|design|model|give me|draw|start with|new)(?: me)? (?:a |an )?(?:new )?(?:(\\d+(?:\\.\\d+)?) ?(mm|millimet\\w*|cm|centimet\\w*|m|met\\w*|inch\\w*|in)? )?${SHAPES}$`));
+    const wantsModel = /\b(?:3d model|3d print|3d printed|cad|model (?:a|an|me)|design a part|printable)\b/.test(c);
+    if (!M.open && !m && !wantsModel) return false;
+    if (/^(?:close|hide|exit) (?:the )?(?:3d )?(?:model|modell?er|modell?ing|cad)$/.test(c) && M.open) { user(); M.close(); this.focus = null; await say(`Saved and closed, ${this.title}.`); return true; }
+    if (m) { // a simple shape: straight away, no waiting
+      user(); if (!M.open || /^new|\bnew\b/.test(c) || !M.model.shapes.length) M.start(newModel(`Model ${M.saved().length + 1}`)); this.focus = 'model';
+      const d = m[1] ? toMm(m[1], m[2]) : 50, kind = /cube|box|block|plate/.test(m[3]) ? 'box' : /sphere|ball/.test(m[3]) ? 'sphere' : /torus|ring|donut/.test(m[3]) ? 'torus' : /cone/.test(m[3]) ? 'cone' : /pyramid/.test(m[3]) ? 'pyramid' : /wedge/.test(m[3]) ? 'wedge' : /hex/.test(m[3]) ? 'hexprism' : 'cylinder';
+      const size = kind === 'torus' ? [d, d * 0.25, d] : kind === 'cylinder' && /disc|disk/.test(m[3]) ? [d, d * 0.15, d] : kind === 'cylinder' && /rod/.test(m[3]) ? [d * 0.2, d, d * 0.2] : [d, /plate/.test(m[3]) ? d * 0.1 : d, d];
+      M.change((mm) => applyOps(mm, [{ op: 'add', shape: { kind, size, label: m[3], wall: /tube|pipe/.test(m[3]) ? d * 0.08 : 0, open: /tube|pipe/.test(m[3]) ? ['top', 'bottom'] : [] } }]));
+      M.selected = M.model.shapes.at(-1).id; M.rebuild();
+      const st = M.stats(); await say(`A ${m[3]}, ${st.dims}, ${this.title}.`); return true;
+    }
+    if (!M.open) { M.start(newModel(`Model ${M.saved().length + 1}`)); }
+    this.focus = 'model';
+    const sel = () => M.model.shapes.find((x) => x.id === M.selected) || M.model.shapes.at(-1);
+    const done = async (line) => { const st = M.stats(); await say(`${line}${st ? ` Now ${st.dims}.` : ''}`); };
+    const edit = async (ops, line) => { const errs = []; M.change((mm) => { errs.push(...applyOps(mm, ops, M.selected)); }); if (errs.length) { await say(`I couldn't: ${errs[0]}, ${this.title}.`); return true; } await done(line); return true; };
+    if (/^undo(?: that| it| the last (?:change|one))?$/.test(c)) { user(); await say(M.undoLast() ? `Undone, ${this.title}.` : `There's nothing to undo, ${this.title}.`); return true; }
+    if (!M.model.shapes.length && !wantsModel && !/\b(?:add|make|create|build|design|model)\b/.test(c)) return false;
+    // quick edits
+    m = c.match(/^(?:round|fillet|soften|smooth)(?: off)? (?:the |all the |its )?(?:edges|corners)(?: (?:by|to|with) (\d+(?:\.\d+)?) ?(mm|cm)?)?$/);
+    if (m) { user(); const s = sel(); if (!s || s.kind !== 'box') { await say(`Rounding works on boxes, ${this.title}; this is a ${s?.kind || 'nothing'}.`); return true; } const r = m[1] ? toMm(m[1], m[2]) : Math.max(1, Math.min(...s.size) * 0.12); return edit([{ op: 'set', id: s.id, round: r }], `Edges rounded to ${+r.toFixed(1)} mm.`); }
+    m = c.match(/^make (?:it|this|that) hollow(?: with (\d+(?:\.\d+)?) ?(mm|cm)? (?:thick )?walls?)?$|^hollow (?:it|this) out(?: with (\d+(?:\.\d+)?) ?(mm|cm)? walls?)?$/);
+    if (m) { user(); const s = sel(); const w = m[1] || m[3] ? toMm(m[1] || m[3], m[2] || m[4]) : Math.max(1.2, Math.min(...s.size) * 0.06); return edit([{ op: 'set', id: s.id, wall: w }], `Hollow, with ${+w.toFixed(1)} mm walls.`); }
+    m = c.match(/^(?:remove|take off|open|delete|cut away) (?:the |its )?(top|bottom|front|back|left|right)(?: face| side| lid)?$/);
+    if (m) { user(); const s = sel(); const w = s.wall || Math.max(1.2, Math.min(...s.size) * 0.06); return edit([{ op: 'set', id: s.id, wall: w, open: [...new Set([...s.open, m[1]])] }], `The ${m[1]} is open now, with ${+w.toFixed(1)} mm walls.`); }
+    if (/^make (?:it|this|that|everything|the model) (?:more )?(?:transparent|see.through|clear|glass)$/.test(c)) { user(); const all = /everything|model/.test(c); return edit((all ? M.model.shapes : [sel()]).map((s) => ({ op: 'set', id: s.id, opacity: 0.4 })), 'See-through now.'); }
+    if (/^make (?:it|this|that|everything|the model) (?:solid|opaque)(?: again)?$/.test(c)) { user(); const all = /everything|model/.test(c); return edit((all ? M.model.shapes : [sel()]).map((s) => ({ op: 'set', id: s.id, opacity: 1 })), 'Solid again.'); }
+    m = c.match(/^(double|triple|halve|half) (?:the size of )?(?:it|this|that|the size|everything|the model|the whole (?:thing|model))(?: size)?$|^make (it|this|that|everything|the model|the whole (?:thing|model)) (\d+(?:\.\d+)?|twice|three|half) times? (bigger|larger|smaller)$|^make (it|this|that|everything|the model) (bigger|larger|smaller)$/);
+    if (m) {
+      user(); let f = m[1] ? { double: 2, triple: 3, halve: 0.5, half: 0.5 }[m[1]] : m[3] ? ({ twice: 2, three: 3, half: 0.5 }[m[3]] || +m[3]) : 1.25; if ((m[4] || m[6]) === 'smaller' && f > 1) f = 1 / f;
+      const whole = /everything|model|whole|size of it|the size/.test(c) || !M.selected;
+      return edit([{ op: 'scale', id: whole ? undefined : M.selected, whole, factor: f }], f > 1 ? `${f === 2 ? 'Twice' : `${+f.toFixed(2)} times`} the size.` : 'Smaller.');
+    }
+    m = c.match(/^(?:make|colou?r|paint|turn) (it|this|that|everything|the model|all of it) (\w+)$/);
+    if (m && MODEL_COLOURS[m[2]]) { user(); const all = /everything|model|all/.test(m[1]); return edit((all ? M.model.shapes : [sel()]).map((s) => ({ op: 'set', id: s.id, color: m[2] })), `${m[2][0].toUpperCase() + m[2].slice(1)}.`); }
+    m = c.match(/^(?:rotate|turn|tilt) (?:it|this|that)(?: by)? (-?\d+) ?(?:degrees|°)?(?: (?:around|about|on) (?:the )?([xyz]))?(?: axis)?$/);
+    if (m) { user(); const s = sel(), ax = { x: 0, y: 1, z: 2 }[m[2] || 'y'], rot = [...s.rot]; rot[ax] += +m[1]; return edit([{ op: 'set', id: s.id, rot }], `Rotated ${m[1]} degrees.`); }
+    if (/^(?:delete|remove) (?:it|this|that|this (?:part|shape)|the selected (?:part|shape))$/.test(c)) { user(); const s = sel(); M.selected = null; return edit([{ op: 'remove', id: s.id }], 'Removed.'); }
+    if (/^(?:spin|turn) (?:it|the model)(?: around| slowly)?$|^start spinning$/.test(c)) { user(); M.spin = 0.6; await say(`Turning, ${this.title}.`); return true; }
+    if (/^stop (?:spinning|turning)$/.test(c)) { user(); M.spin = 0; await say(`Stopped, ${this.title}.`); return true; }
+    m = c.match(/^(?:how (?:big|large|heavy) is (?:it|this|the model)|what(?:'s| is) (?:its |the )?(?:size|volume|weight|mass)|how much (?:does it|would it) weigh)(?: in (pla|petg|abs|aluminium|aluminum|steel|wood))?$/);
+    if (m) { user(); const mat = { pla: 'PLA', petg: 'PETG', abs: 'ABS', aluminium: 'aluminium', aluminum: 'aluminium', steel: 'steel', wood: 'wood' }[m[1] || 'pla']; const st = M.stats(mat); if (!st) { await say(`It's empty, ${this.title}.`); return true; }
+      await say(`${st.dims}, ${this.title}. Volume ${st.volume < 10 ? st.volume.toFixed(2) : Math.round(st.volume)} cm³, so about ${st.mass < 10 ? st.mass.toFixed(1) : Math.round(st.mass)} grams in solid ${mat} (density ${DENSITY[mat]} g/cm³)${mat === 'PLA' || mat === 'PETG' || mat === 'ABS' ? '; a printer with 20% infill uses less' : ''}.`); return true; }
+    if (/\b(?:export|save|download)\b.*\b(?:stl|3d print|printer|printing)\b|^(?:make it printable|prepare (?:it )?for (?:3d )?printing)$/.test(c)) {
+      user(); const bytes = M.stl(); if (!bytes) { await say(`There's nothing to export yet, ${this.title}.`); return true; }
+      const f = await saveMade('Documents', M.model.name, 'stl', new Blob([bytes], { type: 'model/stl' })); this.ui.notifyFiles?.([f]);
+      await say(`Saved as ${f.path.split('/').pop()} in Documents, ${this.title}: real size in millimetres, ready for your slicer.`); return true;
+    }
+    m = c.match(/^(?:call|name|rename) (?:it|this|the model) (.+)$/);
+    if (m) { user(); M.change((mm) => { mm.name = m[1].replace(/\b\w/g, (x) => x.toUpperCase()); }); await say(`It's called ${M.model.name} now, ${this.title}.`); return true; }
+    m = c.match(/^(?:open|load|show me) (?:my )?(?:3d )?model (.+)$/);
+    if (m) { const found = M.saved().find((x) => x.name.toLowerCase() === m[1].trim()); if (found) { user(); M.start(found); await say(`${found.name}, ${this.title}.`); return true; } }
+    // anything else about the shape: the AI plans the edit
+    if (!wantsModel && !/\b(?:add|put|place|make|create|build|design|attach|cut|drill|hole|slot|groove|pocket|hollow|wall|lid|handle|base|stand|leg|legs|top|bottom|side|thicker|thinner|wider|narrower|taller|shorter|longer|deeper|move|shift|raise|lower|align|centre|center|mirror|copy|duplicate|replace|change|set|resize|remove|delete|cube|box|cylinder|sphere|cone|ring|torus|pyramid|wedge|mm|cm|millimet\w*|centimet\w*)\b/.test(c)) return false;
+    user(); this.status('Modelling…');
+    try {
+      const plan = await designModel({ request: command, model: M.model, selected: M.selected });
+      if (!plan.ops.length) { await say(plan.say || `I'm not sure what to change, ${this.title}.`); return true; }
+      const errs = []; M.change((mm) => { errs.push(...applyOps(mm, plan.ops, M.selected)); });
+      if (plan.ops.some((o) => o.op === 'add')) M.selected = M.model.shapes.at(-1)?.id || null;
+      M.rebuild();
+      await done(plan.say + (errs.length ? ` One change didn't fit: ${errs[0]}.` : ''));
+    } catch (e) { await say(e.message || `I couldn't do that just now, ${this.title}.`); }
+    finally { this.status(''); }
+    return true;
+  }
+  // ------------------------------------------------------------ shopping lists
+  async shopCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
+    const ask = /\b(?:shopping list|parts? list|bill of materials|what (?:do|would|will) i (?:need to )?buy|where (?:can|do|could) i buy|how much (?:would|will|does|did|is|could|do) (?:it|this|that|they|these|those|everything|all (?:of )?(?:this|that|these|it)|(?:the|this|that|my|a|an|these|those) [\w -]+?) (?:cost|be)|how much (?:to|for) (?:build|make)|cost (?:to|of) (?:build|make)|cost estimate|price (?:it|this|that) (?:up|out)|what(?:'s| is| would be) the (?:price|cost))\b/.test(c);
+    const refresh = /^(?:refresh|update|reload) (?:the )?(?:shop|shops|store|prices|catalogues?)(?: prices| catalogues?)?$/.test(c);
+    if (!ask && !refresh) return false;
+    const say = async (m) => { this.caption(m); await this.voice.speak(m.replace(/\$(\d+)\.(\d\d)\b/g, (x, a, b) => (+a === 0 ? `${+b} cents` : b === '00' ? `${a} dollars` : `${a} dollars ${+b}`))); };
+    this.caption(command, 'user');
+    const progress = (shop, n) => this.status(`Reading ${shop}'s catalogue… ${n} products`);
+    if (refresh) { try { const cat = await catalogues({ progress, fresh: true }); await say(`Shop catalogues refreshed, ${this.title}: ${cat.shops.map((x) => `${x.name} with ${x.items.length} products`).join(' and ')}.`); } catch (e) { await say(`I couldn't reach the shops: ${e.message}.`); } finally { this.status(''); } return true; }
+    const bm = c.match(/(?:budget|max(?:imum)?|under|below|less than|up to|no more than)(?: of)? \$? ?(\d+(?:\.\d+)?) ?(?:dollars|usd|\$)?/) || c.match(/\$ ?(\d+(?:\.\d+)?) (?:budget|max)/);
+    const budget = bm ? +bm[1] : null;
+    const bench = this.ui.lab?.bench(), ws = bench?.active?.ws || bench?.ws, M = this.ui.model?.();
+    let name, lines;
+    try {
+      const wantsLab = /\b(?:circuit|this|lab|bench|breadboard|it|that|these parts|everything)\b/.test(c) && ws?.comps?.length && this.focus !== 'model';
+      const wantsModel = /\b(?:print|model|this|it|that)\b/.test(c) && M?.open && M.built && (this.focus === 'model' || !wantsLab);
+      if (wantsModel) {
+        const g = M.stats('PLA').mass; name = M.model.name;
+        lines = [{ part: 'PLA filament 1.75 mm, 1 kg spool', qty: 1, query: 'pla filament 1.75', note: `about ${Math.ceil(g)} g solid; less with infill` }];
+      } else if (wantsLab) { name = bench.active?.name || ws.name || 'Circuit'; lines = labParts(ws); }
+      else {
+        const idea = c.replace(/^(?:make|give|create|build|prepare|write)(?: me)? (?:a |the )?/, '').replace(/\b(?:shopping list|parts? list|bill of materials)\b/, '').replace(/\b(?:with )?(?:a )?(?:budget|max(?:imum)?|under|below|less than|up to|no more than)(?: of)? \$? ?\d+(?:\.\d+)? ?(?:dollars|usd)?/, '').trim();
+        if (idea.replace(/\b(?:for|to|a|an|the|how much would|cost|build|make|it|this|that|what do i need|buy)\b/g, '').trim().length < 3) { await say(`For what, ${this.title}? Open a circuit or a model, or tell me the project, like “a shopping list for a line-following robot”.`); return true; }
+        this.status('Working out the parts…');
+        ({ name, lines } = await shopParts({ request: idea }));
+      }
+      if (!lines.length) { await say(`There's nothing to buy yet, ${this.title}.`); return true; }
+      this.status('Reading the Lebanese shops…');
+      const cat = await catalogues({ progress });
+      if (!cat.shops.length) { await say(`I couldn't reach ${SHOPS.map((x) => x.name).join(' or ')} just now, ${this.title} (${cat.failed.join(', ')}). I won't guess prices; try again in a minute.`); return true; }
+      this.status(`Matching ${lines.length} parts to real products…`);
+      const list = await priceList(lines, cat, shopPick);
+      this.status('Saving the spreadsheet…');
+      const file = await shopSheet({ name, list, budget }); this.ui.notifyFiles?.([file]);
+      const T = list.totals, found = lines.filter((l) => Object.keys(l.tiers).length).length, est = lines.filter((l) => l.estimate), none = lines.length - found - est.length;
+      const shops = [...new Set(lines.flatMap((l) => Object.values(l.tiers).map((x) => x.shop)))];
+      const out = lines.filter((l) => l.tiers.balanced && !l.tiers.balanced.inStock).map((l) => l.part);
+      let msg = `${name}: ${found} of ${lines.length} parts found${shops.length ? ` at ${shops.join(' and ')}` : ''}, prices checked on their pages just now. Balanced version ${usd(T.balanced.verified)}, budget ${usd(T.budget.verified)}, advanced ${usd(T.advanced.verified)}.`;
+      if (est.length) msg += ` Not sold there: ${est.map((l) => l.part).join(', ')}; an estimate of ${usd(T.balanced.estimate[0])} to ${usd(T.balanced.estimate[1])} more, clearly marked as an estimate.`;
+      if (none) msg += ` ${none} part${none > 1 ? 's have' : ' has'} no price at all.`;
+      if (out.length) msg += ` Out of stock: ${out.join(', ')}.`;
+      if (budget) { const fit = ['advanced', 'balanced', 'budget'].find((t) => (T[t].verified + T[t].estimate[1]) / 100 <= budget); msg += fit ? ` Within your ${usd(budget * 100)}: the ${fit} version fits.` : ` Even the budget version is over your ${usd(budget * 100)}.`; }
+      await say(`${msg} The list with links is in Documents, ${this.title}.`);
+    } catch (e) { await say(e.message || `I couldn't make the list just now, ${this.title}.`); }
+    finally { this.status(''); }
+    return true;
+  }
+
+  async modelTap(id) { const M = this.ui.model(); M.select(id); this.focus = 'model'; const s = M.model.shapes.find((x) => x.id === M.selected); if (s) this.caption(`${s.label || s.kind} ${s.id} selected: “this” now means it.`); }
+
   /** One spoken line from the simulator: what's lit, what's wrong. */
   labSummary(lab) {
     const r = lab.result, ws = lab.ws, C = this.ui.lab.circuit, sp = (i) => spokenA(i);
@@ -585,7 +721,7 @@ export class Assistant {
       await say(`Back again: ${back.map((x) => x.name).join(', ')}.`); return true;
     }
     if (/^(?:close|clear) (?:everything|all of it|it all|all holograms(?: and cameras)?)$/.test(c)) {
-      this.caption(command, 'user'); this.ui.holo?.closeAll?.(); this.ui.cams?.wall.closeAll(); this.ui.lab?.bench().closeAll();
+      this.caption(command, 'user'); this.ui.holo?.closeAll?.(); this.ui.cams?.wall.closeAll(); this.ui.lab?.bench().closeAll(); this.ui.model?.().close();
       await say(`Everything's closed, ${this.title}. Say “bring back what I closed” if you need it.`); return true;
     }
     return false;

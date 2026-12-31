@@ -28,6 +28,7 @@ import * as calls from './calls.js';
 import { PhotoSphere, findViews } from './travel.js';
 import { CamWall, findCams } from './cameras.js';
 import { LabBench } from './lab.js';
+import { ModelStage } from './modeller.js';
 import * as circuit from './circuit.js';
 
 const $ = (id) => document.getElementById(id);
@@ -123,7 +124,7 @@ function applySpawn() {
   headset.visible = all && !state.sleep && !state.travel;
 }
 let travelSphere;
-let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn, camWall, bench;
+let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn, camWall, bench, modelStage;
 let designCache = null, holoWasOpen = false;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
@@ -289,6 +290,7 @@ function start() {
   });
   camWall = new CamWall(dash); // public city cameras round the Earth
   bench = new LabBench(dash); // the electronics lab
+  modelStage = new ModelStage(dash); // 3D modelling by voice
   // the console and the mute button
   const youAre = () => { const L = state.location; return L && !L.error && L.lat != null ? { lat: L.lat, lon: L.lon, label: [L.address?.place, L.address?.street, L.label].filter(Boolean).join(', ') || L.label || '' } : null; };
   const designList = () => {
@@ -370,6 +372,7 @@ function start() {
     },
     cams: { find: (o) => findCams(o), wall: camWall },
     lab: { bench: () => bench, circuit },
+    model: () => modelStage,
     quality: (low) => { renderer.xr.setFoveation(low ? 1 : 0.5); },
   } });
   calls.init(); // phone call reminders: keep GitHub up to date with your plans
@@ -383,7 +386,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, camWall, get bench() { return bench; }, circuit, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, camWall, get bench() { return bench; }, get modelStage() { return modelStage; }, circuit, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -478,6 +481,7 @@ function layout() {
   placeGlobe();
   holo?.layout(R, xr, near, s);
   bench?.layout(R, xr, near, s);
+  modelStage?.layout(R, xr, near, s);
   consoleBar?.layout(R, xr, near, s);
   muteBtn?.layout(R, xr, s);
   panels.caption.mesh.userData.home = panels.caption.mesh.position.clone();
@@ -486,7 +490,7 @@ function layout() {
   spawn.applied = -1;
 }
 const sphereHome = { pos: new THREE.Vector3(), scale: 1 };
-const holoOrb = () => holo?.orb() || bench?.orb();
+const holoOrb = () => holo?.orb() || bench?.orb() || modelStage?.orb();
 
 /** The globe sits in the location panel, clipped to its rectangle (also while that panel is being moved). */
 function placeGlobe() {
@@ -789,6 +793,8 @@ function hitTest(ray) {
     if (r) return { panel: p, region: r.region, local: r.local, uv: h.uv, point: h.point, distance: h.distance };
   }
   const hh = holo.hitTest(raycaster);
+  const mh = modelStage.hitTest(raycaster);
+  if (mh && (!hh || mh.distance < hh.distance)) return mh;
   const ch = camWall.hitTest(raycaster), lh = bench.hitTest(raycaster);
   if (lh && (!hh || lh.distance < hh.distance) && (!ch || lh.distance < ch.distance)) return lh;
   if (ch && (!hh || ch.distance < hh.distance)) return ch;
@@ -814,6 +820,7 @@ function press(c, hit) {
   c.userData.lastPress = now;
   if (hit?.holo) { ensureAudio(); holo.grabStart(c.uuid, handPos(c, _hp), hit); c.userData.holoGrab = true; return; }
   if (hit?.lab) { ensureAudio(); bench.grabStart(c.uuid, handPos(c, _hp), hit); c.userData.labGrab = true; return; }
+  if (hit?.model) { ensureAudio(); modelStage.grabStart(c.uuid, handPos(c, _hp), hit); c.userData.modelGrab = true; return; }
   if (hit?.region?.onDrag) { c.userData.drag = { panel: hit.panel, region: hit.region }; hit.region.onDrag(hit.local || hit.panel.uvToLocal(hit.uv)); return; }
   activate(hit);
 }
@@ -828,6 +835,7 @@ function handPos(c, out) {
 function releaseHand(c) {
   const dr = c.userData.drag; c.userData.drag = null; dr?.region.onEnd?.();
   if (c.userData.labGrab) { c.userData.labGrab = false; labResult(bench.grabEnd(c.uuid)); return; }
+  if (c.userData.modelGrab) { c.userData.modelGrab = false; const r = modelStage.grabEnd(c.uuid); if (r?.tap !== undefined && r) assistant.modelTap(r.tap); return; }
   if (!c.userData.holoGrab) return;
   c.userData.holoGrab = false;
   holoResult(holo.grabEnd(c.uuid));
@@ -858,7 +866,7 @@ function setupInput() {
     return raycaster.ray.clone();
   };
   el.addEventListener('pointermove', (e) => {
-    if (mouseEdit) { raycaster.ray.copy(toRay(e)); const pt = raycaster.ray.intersectPlane(_plane, new THREE.Vector3()); if (pt) (mouseEdit === 'lab' ? bench : holo).grabMove('mouse', pt); return; }
+    if (mouseEdit) { raycaster.ray.copy(toRay(e)); const pt = raycaster.ray.intersectPlane(_plane, new THREE.Vector3()); if (pt) (mouseEdit === 'lab' ? bench : mouseEdit === 'model' ? modelStage : holo).grabMove('mouse', pt); return; }
     if (mouseHolo) { // turning a hologram with the mouse
       const dx = e.clientX - mouseHolo.x; mouseHolo.moved += Math.abs(e.movementX || 0);
       mouseHolo.h.setYaw(mouseHolo.yaw + dx * 0.012); return;
@@ -876,6 +884,10 @@ function setupInput() {
   });
   el.addEventListener('pointerdown', (e) => {
     const hit = hitTest(toRay(e));
+    if (hit?.model) { // the model: drag sideways to turn it, tap a shape to select it
+      ensureAudio(); modelStage.grabStart('mouse', hit.point, hit);
+      _plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), hit.point); mouseEdit = 'model'; return;
+    }
     if (hit?.lab) { // the bench: drag a part to other holes, or the board to move the bench
       ensureAudio(); bench.grabStart('mouse', hit.point, hit);
       _plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), hit.point); mouseEdit = 'lab'; return;
@@ -892,6 +904,7 @@ function setupInput() {
   addEventListener('pointerup', () => {
     drag = null; mouseDrag?.region.onEnd?.(); mouseDrag = null;
     if (mouseEdit === 'lab') { mouseEdit = null; labResult(bench.grabEnd('mouse')); return; }
+    if (mouseEdit === 'model') { mouseEdit = null; const r = modelStage.grabEnd('mouse'); if (r) assistant.modelTap(r.tap); return; }
     if (mouseEdit) { const r = holo.grabEnd('mouse'); mouseEdit = null; holoResult(r); return; }
     if (mouseHolo) { const m = mouseHolo; mouseHolo = null; if (m.moved < 4) holoResult({ tap: { holo: m.h, part: m.part } }); }
   });
@@ -1164,6 +1177,7 @@ function frame(t, xrFrame) {
       }
       if (c.userData.holoGrab) holo.grabMove(c.uuid, handPos(c, _hp));
       if (c.userData.labGrab) bench.grabMove(c.uuid, handPos(c, _hp));
+      if (c.userData.modelGrab) modelStage.grabMove(c.uuid, handPos(c, _hp));
       if (c.userData.drag) { // sliding along the hologram bar
         raycaster.ray.copy(ray);
         const dh = raycaster.intersectObject(c.userData.drag.panel.mesh, false)[0];
@@ -1213,10 +1227,11 @@ function frame(t, xrFrame) {
     if (xrFrame) readScene(xrFrame);
   }
 
-  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.pinched || c.userData.touching) || holo.grabbing() || bench.grabbing(), controllers.some((c) => c.userData.grab || c.userData.touching || c.userData.holoGrab || c.userData.labGrab || c.userData.drag));
+  if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.pinched || c.userData.touching) || holo.grabbing() || bench.grabbing() || modelStage.grabbing(), controllers.some((c) => c.userData.grab || c.userData.touching || c.userData.holoGrab || c.userData.labGrab || c.userData.modelGrab || c.userData.drag));
   holo.update(dt, time, sphere.uniforms.uPixel.value);
   camWall.update(dt, camera);
   if (bench.open) bench.update(dt, time);
+  if (modelStage.open) modelStage.update(dt);
   if (holo.open && !holoWasOpen) consoleBar.show(true); // a hologram brings its controls with it
   holoWasOpen = holo.open;
   consoleBar.update(dt);
