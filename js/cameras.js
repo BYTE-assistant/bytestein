@@ -37,9 +37,20 @@ let liveList = null;
 const ALIAS = { makkah: 'Mecca', 'mecca': 'Mecca', madinah: 'Medina', madina: 'Medina', medina: 'Medina', nyc: 'New York', 'new york city': 'New York', manhattan: 'New York',
   'times square': 'New York', la: 'Los Angeles', hollywood: 'Los Angeles', vegas: 'Las Vegas', rio: 'Rio de Janeiro', copacabana: 'Rio de Janeiro', 'al quds': 'Jerusalem',
   quds: 'Jerusalem', kerbala: 'Karbala', karbalaa: 'Karbala', mashad: 'Mashhad', 'hong kong': 'Hong Kong', waikiki: 'Honolulu', hawaii: 'Honolulu', iceland: 'Reykjavik', niagara: 'Niagara Falls' };
+// a country: its cities' cameras together
+const COUNTRY = { israel: ['Jerusalem', 'Karmiel', 'Eilat'], iraq: ['Karbala', 'Najaf'], iran: ['Mashhad'], 'saudi arabia': ['Mecca', 'Medina'], saudi: ['Mecca', 'Medina'],
+  japan: ['Tokyo'], 'united kingdom': ['London'], uk: ['London'], england: ['London'], france: ['Paris'], italy: ['Rome', 'Venice'], 'united states': ['New York', 'Las Vegas', 'Miami', 'San Francisco'],
+  usa: ['New York', 'Las Vegas', 'Miami', 'San Francisco'], america: ['New York', 'Las Vegas', 'Miami', 'San Francisco'], canada: ['Toronto', 'Niagara Falls'], 'south korea': ['Seoul'], korea: ['Seoul'],
+  turkey: ['Istanbul'], netherlands: ['Amsterdam'], germany: ['Berlin'], spain: ['Madrid'], switzerland: ['Zurich'], russia: ['Moscow'], thailand: ['Bangkok'], australia: ['Sydney'],
+  brazil: ['Rio de Janeiro'], qatar: ['Doha'], egypt: ['Cairo'] };
 export async function findLiveCams({ name = '', lat = null, lon = null, limit = 4 } = {}) {
   if (!liveList) { try { liveList = (await (await fetch(new URL('../livecams.json', import.meta.url))).json()).cities || {}; } catch { liveList = {}; } }
   const n = String(name).toLowerCase().replace(/^the /, '').trim();
+  if (COUNTRY[n]) { // a few from each of its cities, the first of each up front
+    const per = COUNTRY[n].map((k) => liveList[k] ? liveList[k].cams.map((x) => toCam(x, k, liveList[k])) : []), out = [];
+    for (let i = 0; out.length < limit + 2 && per.some((l) => l[i]); i++) per.forEach((l) => { if (l[i] && out.length < limit + 2) out.push(l[i]); });
+    return out;
+  }
   let city = Object.keys(liveList).find((k) => k.toLowerCase() === n) || ALIAS[n] || Object.keys(liveList).find((k) => n && (n.includes(k.toLowerCase()) || k.toLowerCase().includes(n)));
   if (!city && lat != null) {
     let best = null, bd = 300;
@@ -47,8 +58,27 @@ export async function findLiveCams({ name = '', lat = null, lon = null, limit = 
     city = best;
   }
   const c = city && liveList[city]; if (!c) return [];
-  return c.cams.slice(0, limit).map((x) => ({ id: 'yt:' + x.id, yt: x.id, title: x.title, city, country: '', lat: c.lat, lon: c.lon,
-    image: `https://i.ytimg.com/vi/${x.id}/hqdefault_live.jpg`, live: `https://www.youtube.com/watch?v=${x.id}`, timelapse: null, page: null, updated: null }));
+  return c.cams.slice(0, limit).map((x) => toCam(x, city, c));
+}
+const toCam = (x, city, c) => ({ id: 'yt:' + x.id, yt: x.id, title: x.title, city, country: '', lat: c.lat, lon: c.lon,
+  image: `https://i.ytimg.com/vi/${x.id}/hqdefault_live.jpg`, live: `https://www.youtube.com/watch?v=${x.id}`, timelapse: null, page: null, updated: null });
+
+/** Priority cameras: kept on this headset, always shown first for their place (and all together on request). */
+const FAVS = 'bytestein.camFavs';
+export const camFavs = () => { try { return JSON.parse(localStorage.getItem(FAVS) || '[]'); } catch { return []; } };
+export const isFav = (cam) => camFavs().some((f) => f.id === cam.id);
+export function setFav(cam, on) {
+  const keep = ({ id, yt, title, city, country, lat, lon, image, live, timelapse, page }) => ({ id, yt, title, city, country, lat, lon, image, live, timelapse, page });
+  const list = camFavs().filter((f) => f.id !== cam.id);
+  if (on) list.unshift(keep(cam));
+  localStorage.setItem(FAVS, JSON.stringify(list.slice(0, 24)));
+}
+/** Priority cameras for a place: same city or country name, or within 60 km. */
+export function favsFor({ name = '', lat = null, lon = null } = {}) {
+  const n = String(name).toLowerCase().trim(), cities = (COUNTRY[n] || []).map((x) => x.toLowerCase());
+  const km = (a, b, c, d) => 6371 * Math.acos(Math.min(1, Math.sin(a * Math.PI / 180) * Math.sin(c * Math.PI / 180) + Math.cos(a * Math.PI / 180) * Math.cos(c * Math.PI / 180) * Math.cos((d - b) * Math.PI / 180)));
+  return camFavs().filter((f) => (f.city && (f.city.toLowerCase() === n || cities.includes(f.city.toLowerCase()) || (f.country || '').toLowerCase() === n))
+    || (lat != null && f.lat != null && km(lat, lon, f.lat, f.lon) < 60));
 }
 
 const W = 0.34, H = 0.19, BAR = 0.05; // a screen's size in metres (picture + name bar)
@@ -94,8 +124,8 @@ class Screen {
     roundRectPath(c, 4, 4, 1016, 142, 26); c.fillStyle = 'rgba(8,18,26,0.86)'; c.fill(); c.strokeStyle = 'rgba(143,228,247,0.8)'; c.lineWidth = 3; c.stroke();
     text(c, cam.title.slice(0, cam.yt ? 40 : 48), 30, 58, { size: cam.yt ? 34 : 38, weight: 600, color: '#f2f8fb', maxWidth: cam.yt ? 560 : 700 });
     text(c, [cam.city, cam.country].filter(Boolean).join(', ').slice(0, 52), 30, 112, { size: 28, color: '#a9c9d6', maxWidth: 640 });
-    const tag = cam.yt ? '● LIVE VIDEO · TAP TWICE' : cam.live ? 'LIVE STREAM · TAP TWICE' : cam.timelapse ? "TODAY'S TIMELAPSE" : 'PICTURE ONLY';
-    text(c, tag, 994, 58, { size: 26, weight: 700, color: cam.live ? '#ff6b6b' : '#9fe0f2', align: 'right', spacing: 1.5 });
+    const tag = (isFav(cam) ? '★ PRIORITY · ' : '') + (cam.yt ? (isFav(cam) ? '● LIVE' : '● LIVE VIDEO · TAP TWICE') : cam.live ? 'LIVE STREAM · TAP TWICE' : cam.timelapse ? "TODAY'S TIMELAPSE" : 'PICTURE ONLY');
+    text(c, tag, 994, 58, { size: 26, weight: 700, color: isFav(cam) ? '#ffd45e' : cam.live ? '#ff6b6b' : '#9fe0f2', align: 'right', spacing: 1.5 });
     const when = cam.yt ? (this.failed ? 'preview unavailable' : 'preview, updates every few min') : this.failed ? "picture didn't load" : cam.updated ? `picture from ${cam.updated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : this.loadedAt ? 'latest picture' : 'loading…';
     text(c, when, 994, 112, { size: 26, color: '#a9c9d6', align: 'right' });
     this.tex.needsUpdate = true;
