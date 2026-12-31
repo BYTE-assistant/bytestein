@@ -373,6 +373,8 @@ export class Assistant {
       H.save(h);
       await say(`Saved in your projects as ${h.spec.name}, ${this.title}.`); return true;
     }
+    if (/^(?:put|move|bring) (?:the |my |all (?:the )?)?(?:holograms?|models?|it|them) back(?: in (?:place|front of me))?$|^reset (?:the )?hologram (?:places|positions)$/.test(c)) { this.caption(command, 'user'); H.resetPlaces(); await say(`Back in front of you, ${this.title}.`); return true; }
+    if (/^how (?:do|can) i (?:move|grab|pick up|carry) (?:the |a )?(?:holograms?|it|this|them)/.test(c)) { this.caption(command, 'user'); await say(`Make a fist around it, ${this.title}, and it comes with your hand. Turn your hand to turn it, and open your hand to put it down. With a controller, point at it and hold the grip button; the thumbstick pushes it away or pulls it closer.`); return true; }
     if (/^(?:spin|rotate|turn) (?:it|this|the hologram|the model)(?: around| slowly)?$|^(?:start|keep) (?:spinning|rotating)$/.test(c)) { h.autoSpin = true; await say('Rotating.'); return true; }
     if (/^stop (?:spinning|rotating|turning)(?: it)?$|^(?:hold|freeze) (?:it|still)$/.test(c)) { h.autoSpin = false; await say('Holding it still.'); return true; }
     if (/^(?:make (?:it|the hologram|the model) )?(?:bigger|larger)$|^zoom in$|^enlarge(?: it)?$|^scale (?:it )?up$/.test(c)) { h.zoom(1.3); return true; }
