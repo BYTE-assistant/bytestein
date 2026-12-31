@@ -3,7 +3,7 @@
 // every item that goes on a list is checked again on its live product page, so a "verified" price is the
 // price on the shop's page right now, with its link. When no shop has a part, BYTESTEIN can give an estimate,
 // but it is always labelled as an estimate and never mixed into the verified total.
-import { BOARDS_MCU, BATTERIES, fmtOhms } from './circuit.js';
+import { BOARDS_MCU, BATTERIES, fmtOhms, PARTS } from './circuit.js';
 
 export const SHOPS = [
   { host: 'robotpishop.com', name: 'Robot Pi Shop' },
@@ -102,6 +102,7 @@ export function labParts(ws) {
     else if (c.type === 'capacitor') add(`Capacitor ${c.value}`, 1, `capacitor ${String(c.value).replace(/µ|u/, 'uf ').replace(/F$/i, '')}`);
     else if (c.type === 'buzzer') add('Active buzzer 5 V', 1, 'active buzzer');
     else if (c.type === 'battery') add(BATTERIES[c.volts]?.name || 'Battery', 1, c.volts === 9 ? '9v battery' : c.volts === 3.7 ? '18650 battery' : 'battery holder aa');
+    else if (PARTS[c.type]) { const q = PARTS[c.type].shop?.(c) || PARTS[c.type].name; add(q.replace(/^./, (x) => x.toUpperCase()), 1, q); }
   }
   if (ws.comps.length) add(ws.board === 'half' ? 'Breadboard 400 points' : 'Breadboard 830 points', 1, ws.board === 'half' ? 'breadboard 400' : 'breadboard 830');
   if (ws.wires.length) add('Jumper wires (male–male pack)', 1, 'jumper wires male male', `${ws.wires.length} wires used`);

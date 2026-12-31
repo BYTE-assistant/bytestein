@@ -477,6 +477,42 @@ export class Assistant {
     if (this.pendingWhatIf && Date.now() - this.pendingWhatIf.at < 300000 && this.pendingWhatIf.lab === lab() && /^(?:do it|do that|apply (?:it|that|the change)|make (?:it|that|the) (?:change|so)|go ahead|yes,? (?:do it|apply it|change it)|use (?:it|that))$/.test(c)) {
       user(); const P = this.pendingWhatIf; this.pendingWhatIf = null; Object.assign(ws, JSON.parse(JSON.stringify(P.copy))); await after(`Done, ${this.title}: ${P.what}.`); return true;
     }
+    // the wider parts bin, by voice: quick and exact (the simulator does the rest)
+    const part = (type) => ws.comps.find((x) => x.id === lab().selected && type.includes(x.type)) || ws.comps.find((x) => type.includes(x.type));
+    const setPart = async (x, op, said) => { user(); const r = C.apply(ws, { op: 'set', id: x.id, ...op }); if (r.error) { await say(`${r.error}, ${this.title}.`); return true; } await after(said); return true; };
+    let q = c.match(/^(?:set|make|change|turn) (?:the )?(?:room )?(?:light|sunlight|sun|brightness)(?: level)? (?:to |at )?(\d{1,3}) ?(?:%|percent)$/);
+    if (q && part(['ldr', 'solar'])) return setPart(part(['ldr', 'solar']), { light: Math.min(100, +q[1]) / 100 }, `Light at ${q[1]}%.`);
+    if (/^(?:cover|block|shade) (?:the )?(?:ldr|light sensor|photoresistor|solar panel|panel)|^(?:turn|switch) (?:off )?the lights? off$|^make it dark$/.test(c) && part(['ldr', 'solar'])) return setPart(part(['ldr', 'solar']), { light: 0.02 }, 'Covered: almost dark.');
+    if (/^(?:shine|point) (?:a |the |my )?(?:light|torch|flashlight|lamp) (?:on|at) |^(?:full|bright) (?:sun|sunlight|light)$|^make it bright$/.test(c) && part(['ldr', 'solar'])) return setPart(part(['ldr', 'solar']), { light: 1 }, 'Bright light on it.');
+    q = c.match(/^(?:heat|warm|cool|chill|set|bring|take) (?:up |down )?(?:the )?(?:thermistor|temperature|sensor)? ?(?:up |down )?(?:to|at) (-?\d{1,3}) ?(?:°|degrees?)? ?(?:c|celsius)?$/);
+    if (q && part(['thermistor'])) return setPart(part(['thermistor']), { temp: +q[1] }, `${part(['thermistor']).id} at ${q[1]} °C.`);
+    q = c.match(/^(?:flip|toggle|turn|switch|slide|set) (?:the )?(?:slide |toggle |on.?off )?switch(?: (on|off))?$|^(?:turn|switch) (on|off) the (?:slide |toggle )?switch$/);
+    if (q && part(['switch'])) { const x = part(['switch']), on = q[1] || q[2] ? (q[1] || q[2]) === 'on' : !x.on; return setPart(x, { on }, `${x.id} ${on ? 'on' : 'off'}.`); }
+    if (/^(?:replace|change|reset|swap) (?:the )?(?:blown )?fuse$/.test(c) && part(['fuse'])) return setPart(part(['fuse']), { replace: true }, `New fuse in, ${this.title}.`);
+    q = c.match(/^(?:set|turn|put|change) (?:the )?(?:bench )?(?:power )?supply (?:up |down )?(?:to )?(\d+(?:\.\d+)?) ?(?:v|volts?)$/);
+    if (q && part(['supply'])) return setPart(part(['supply']), { volts: +q[1] }, `Supply at ${q[1]} volts.`);
+    q = c.match(/^(?:set|change) (?:the )?(?:current )?limit (?:to )?(\d+(?:\.\d+)?) ?(m?a|amps?|milliamps?)$/);
+    if (q && part(['supply'])) return setPart(part(['supply']), { amps: /^m/.test(q[2]) ? +q[1] / 1000 : +q[1] }, 'Current limit set.');
+    q = c.match(/^(?:set|move|turn|put) (?:the )?servo (?:to )?(\d{1,3}) ?(?:°|degrees?)$|^(?:set|make) (?:pin )?d?(\d{1,2}) (?:to |a )?servo(?: (?:at|to) (\d{1,3}) ?(?:°|degrees?)?)?$/);
+    if (q && mcu) { user(); let pin = q[2], angle = +(q[1] || q[3] || 90);
+      if (!pin) { const sv = part(['servo']); const res = lab().result.on.comps[sv?.id]; pin = res?.angle != null ? ws.comps.flatMap((m2) => Object.entries(m2.pins || {})).find(([, st]) => st.mode === 'servo')?.[0] : null; }
+      if (!pin) { await say(`Which pin drives the servo, ${this.title}? Say “set pin 9 to servo at 90 degrees”.`); return true; }
+      const r = C.apply(ws, { op: 'pin', pin, mode: 'servo', angle }); if (r.error) { await say(`${r.error}, ${this.title}.`); return true; } await after(`Servo signal on ${r.pin}, ${angle}°.`); return true; }
+    // the multimeter: voltage at a point (from ground) or between two points, current through a part
+    q = c.match(/^(?:measure|check|read|what(?:'s| is)) (?:the )?(voltage|volts|current|amps|resistance)(?: (?:at|on|of|across|through|in|between) (.+))?$/);
+    if (q && q[2] && ws.comps.length) { user(); const res = lab().result.on, pt = (x) => { const t = x.trim().replace(/^(?:hole |the |pin )/, '').replace(/\s+/g, ''); const pinM = t.match(/^d?(\d{1,2})$/); return pinM && mcu ? `${mcu.id}.D${pinM[1]}` : /^(?:5v|3v3|3\.3v|gnd|ground)$/.test(t) && mcu ? `${mcu.id}.${t.replace(/ground/, 'GND').replace(/3\.3v/, '3V3').toUpperCase()}` : t; };
+      const vAt = (x) => { const r0 = C.resolvePoint(ws, pt(x)); if (r0.error) return { err: r0.error }; const n = res.nodeOfPoint(r0.hole || r0.pin); return { v: res.nodes[n] ?? 0, name: r0.hole || r0.pin }; };
+      if (/^(?:voltage|volts)$/.test(q[1])) {
+        const two = q[2].split(/\s+and\s+/); const a = vAt(two[0]), b = two[1] ? vAt(two[1]) : null;
+        const idPart = ws.comps.find((x) => x.id.toLowerCase() === q[2].trim().replace(/^the /, '')); if (idPart && res.comps[idPart.id]) { await say(`${idPart.id}: ${C.fmtV(res.comps[idPart.id].v)} across it, ${this.title}.`); return true; }
+        if (a.err || b?.err) { await say(`${a.err || b.err}, ${this.title}.`); return true; }
+        await say(b ? `${C.fmtV(a.v - b.v)} between ${a.name} and ${b.name}, ${this.title}.` : `${C.fmtV(a.v)} at ${a.name}, measured from ground, ${this.title}.`); return true;
+      }
+      const x = ws.comps.find((y) => y.id.toLowerCase() === q[2].trim().replace(/^the /, '')) || ws.comps.find((y) => q[2].includes(y.type));
+      if (!x || !res.comps[x.id]) { await say(`Name the part, ${this.title}: say “measure the current through R1”.`); return true; }
+      if (/^resistance$/.test(q[1])) { const R0 = x.value && typeof x.value === 'number' ? x.value : null; await say(R0 ? `${x.id} measures ${C.fmtOhms(R0)}, ${this.title} (with the power off).` : `I can measure resistance on resistors and potentiometers, ${this.title}.`); return true; }
+      lab().select(x.id); await say(`${C.fmtA(Math.abs(res.comps[x.id].i))} through ${x.id}, ${this.title}.`); return true;
+    }
     // pins, by voice: quick and exact
     m = c.match(/^(?:turn|switch|set|put|make) (?:digital )?(?:pin )?d?(\d{1,2}) (?:to )?(on|off|high|low)$/);
     if (!m) { const m2 = c.match(/^(?:turn|switch) (on|off) (?:digital )?(?:pin )?d?(\d{1,2})$/); if (m2) m = [m2[0], m2[2], m2[1]]; }
@@ -498,6 +534,9 @@ export class Assistant {
       const who = this.labFind(lab(), m[2]);
       if (who) { user(); lab().select(who.id); await say(this.labReading(lab(), who.id)); return true; }
     }
+    // "what does U1 read", "what is M1 doing", "how is Q1", "check LED2", "U2?": any question that names a part on the bench
+    m = c.match(/^(?:what(?:'s| is| does)|how(?:'s| is)|check|status of|tell me about|and)?\s*(?:the )?([a-z]+\d+)\b(?:\s+(?:read|reading|doing|showing|show|at|now|say|saying))?\??$/);
+    if (m && ws.comps.some((x) => x.id.toLowerCase() === m[1].toLowerCase())) { const id = ws.comps.find((x) => x.id.toLowerCase() === m[1].toLowerCase()).id; user(); lab().select(id); await say(this.labReading(lab(), id)); return true; }
     m = c.match(/^what (?:does|is) (?:pin )?a(\d)(?: read(?:ing)?)?$/);
     if (m && mcu) { user(); const v = lab().result.on.nodes[`${mcu.id}.A${m[1]}`] ?? 0; await say(`A${m[1]} reads about ${Math.round(Math.max(0, Math.min(5, v)) / C.BOARDS_MCU[mcu.type].vcc * 1023)}, ${this.title}: ${v.toFixed(2)} volts.`); return true; }
     if (/\b(?:why|what'?s wrong|troubleshoot|debug|check (?:my|the|this) (?:circuit|wiring|board)|is (?:it|this|my circuit) (?:right|correct|safe|ok)|simulate|run the simulation|test (?:my|the|this) circuit|explain (?:the|my|this) circuit)\b/.test(c)) {
@@ -727,12 +766,13 @@ export class Assistant {
     const r = lab.result, ws = lab.ws, C = this.ui.lab.circuit, sp = (i) => spokenA(i);
     const leds = ws.comps.filter((x) => x.type === 'led').map((l) => { const i = r.on.comps[l.id]?.i || 0, off = r.off?.comps[l.id]?.i; return i > 5e-4 ? `${l.id} ${off != null && off < 5e-4 ? 'blinks' : 'is lit'} at ${sp(i)}` : `${l.id} is dark`; });
     const danger = r.issues.find((i) => i.level === 'danger' || i.level === 'error');
-    void C;
-    return [leds.length ? leds.join(', ') + '.' : '', danger ? `Careful: ${danger.text}` : ''].filter(Boolean).join(' ');
+    const parts = ws.comps.filter((x) => C.PARTS[x.type] && r.on.comps[x.id]?.text).slice(0, 2).map((x) => `${x.id}: ${r.on.comps[x.id].text.replace(/ · /g, ', ').replace(/ → /g, ', so ').replace(/°/g, ' degrees').replace(/Vds/g, 'drain to source').replace(/[“”]/g, '')}.`);
+    return [leds.length ? leds.join(', ') + '.' : '', ...parts, danger ? `Careful: ${danger.text}` : ''].filter(Boolean).join(' ');
   }
   labReading(lab, id) {
     const C = this.ui.lab.circuit, comp = lab.ws.comps.find((x) => x.id === id), R = lab.result.on.comps[id];
     if (!R) return `${id} has no readings, ${this.title}.`;
+    if (R.text) return `${id}: ${R.text.replace(/ · /g, ', ').replace(/ → /g, ', so ').replace(/°/g, ' degrees').replace(/Vds/g, 'drain to source').replace(/[“”]/g, '')}.`;
     const what = comp.type === 'resistor' ? `${id}, ${C.fmtOhms(comp.value).replace('Ω', 'ohms').replace('k', 'kilo').replace('M ', 'mega')}` : id;
     const off = lab.result.off?.comps[id];
     return `${what}: ${Math.abs(R.v).toFixed(2)} volts across it, ${spokenA(R.i)}, ${spokenW(R.p)}.` + (off && Math.abs(off.i - R.i) > 1e-4 ? ` When the pin is off, ${spokenA(off.i)}.` : '');

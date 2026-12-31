@@ -132,7 +132,7 @@ export class ModelStage {
       this.k = 0.24 / big; // shown about 24 cm across, whatever its real size
       mesh.scale.setScalar(this.k); mesh.position.set(-(bounds.min.x + bounds.max.x) / 2 * this.k, -bounds.min.y * this.k, -(bounds.min.z + bounds.max.z) / 2 * this.k);
       mesh.userData.model = true; this.turn.add(mesh); this.mesh = mesh;
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 40), new THREE.LineBasicMaterial({ color: 0x9fefff, transparent: true, opacity: 0.4, toneMapped: false }));
+      const edges = new THREE.LineSegments(featureEdges(mesh.geometry, 40), new THREE.LineBasicMaterial({ color: 0x9fefff, transparent: true, opacity: 0.4, toneMapped: false }));
       edges.scale.copy(mesh.scale); edges.position.copy(mesh.position); this.turn.add(edges);
       // the grid's squares are 1 cm of the real object, 5 cm or 10 cm on big things
       const cell = big > 600 ? 100 : big > 150 ? 50 : 10;
@@ -178,7 +178,7 @@ export class ModelStage {
   layout(R, xr, near, s = 1) { this.R = R; this.xr = xr; this.near = near; this.s = s; this.place(); }
   place() {
     if (!this.root || this.moved) return;
-    const { position } = (this.xr ? placementXR : placement)(600, 430, this.dist(), this.s || 1);
+    const { position } = (this.xr ? placementXR : placement)(600, 385, this.dist(), this.s || 1); // clear of the mute button below
     this.root.position.copy(position).add(new THREE.Vector3(0, -0.1, 0)); this.root.rotation.set(0, Math.atan2(-position.x, -position.z), 0);
   }
   hitTest(raycaster) {
@@ -236,4 +236,34 @@ export function applyOps(model, ops, selected) {
     } catch (e) { errs.push(e.message); }
   }
   return errs;
+}
+
+/** The model's real edges only. Joining solids leaves seams inside flat faces (one long triangle edge meeting two short
+ * ones); a plain edge finder draws those as lines. Here an edge is drawn only where the surface actually folds. */
+function featureEdges(geom, deg) {
+  const pos = geom.attributes.position, idx = geom.index, n = idx ? idx.count : pos.count, cos = Math.cos((deg * Math.PI) / 180);
+  const P = (i) => new THREE.Vector3().fromBufferAttribute(pos, idx ? idx.getX(i) : i), q = (v) => `${Math.round(v.x * 1e3)},${Math.round(v.y * 1e3)},${Math.round(v.z * 1e3)}`;
+  const open = new Map(), out = [], loose = [];
+  for (let t = 0; t < n; t += 3) {
+    const a = P(t), b = P(t + 1), c = P(t + 2), nrm = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    if (nrm.lengthSq() < 1e-14) continue; nrm.normalize();
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const ku = q(u), kv = q(v); if (ku === kv) continue; const k = ku < kv ? ku + '|' + kv : kv + '|' + ku, other = open.get(k);
+      if (other) { open.delete(k); if (other.n.dot(nrm) < cos) out.push(u, v); } else open.set(k, { u, v, n: nrm });
+    }
+  }
+  // edges with no exact partner: a seam (another face on the same line, same plane) is dropped; a real fold or rim is kept
+  for (const e of open.values()) loose.push(e);
+  if (loose.length < 4000) for (const e of loose) {
+    const d = new THREE.Vector3().subVectors(e.v, e.u), len = d.length(); d.normalize(); let partner = null;
+    for (const f of loose) {
+      if (f === e) continue; const fd = new THREE.Vector3().subVectors(f.v, f.u).normalize();
+      if (Math.abs(fd.dot(d)) < 0.9999) continue;
+      const w = new THREE.Vector3().subVectors(f.u, e.u), off = w.clone().sub(d.clone().multiplyScalar(w.dot(d))).length(); if (off > 1e-3 * Math.max(1, len)) continue;
+      const s0 = w.dot(d), s1 = new THREE.Vector3().subVectors(f.v, e.u).dot(d), lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+      if (Math.min(hi, len) - Math.max(lo, 0) > 1e-4) { partner = f; break; }
+    }
+    if (!partner || partner.n.dot(e.n) < cos) out.push(e.u, e.v);
+  }
+  return new THREE.BufferGeometry().setFromPoints(out);
 }

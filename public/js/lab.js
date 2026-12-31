@@ -67,7 +67,7 @@ class Lab {
   build() {
     const g = this.content;
     g.traverse((o) => { if (o !== g) { o.geometry?.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.map?.dispose(); m.dispose(); }); } });
-    g.clear(); this.flows = []; this.leds = []; this.picks = []; this.groups = {};
+    g.clear(); this.flows = []; this.leds = []; this.picks = []; this.groups = {}; this.spins = [];
     g.scale.setScalar(this.scale);
     const ws = this.ws, B = C.BOARDS[ws.board], [BW, BH, BD] = B.size;
     // the breadboard: white plastic with its holes, rails and numbers printed on a texture
@@ -108,6 +108,8 @@ class Lab {
     for (const c of ws.comps) {
       if (c.type in C.BOARDS_MCU) { const w = C.BOARDS_MCU[c.type].size[0]; this.addMcu(c, leftX - w / 2, 0); leftX -= w + 12; }
       else if (c.type === 'battery') { const w = c.volts === 9 ? 26.5 : (c.volts / 1.5) * 15 + 3; this.addBattery(c, rightX + w / 2, 0); rightX += w + 12; }
+      else if (c.type === 'supply') { this.addSupply(c, rightX + 36, 0); rightX += 84; }
+      else if (c.type === 'solar') { this.addSolar(c, rightX + 33, 0); rightX += 78; }
     }
     for (const c of ws.comps) if (c.legs) this.addPart(c);
     // wires
@@ -241,7 +243,7 @@ class Lab {
       const body = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 9.5, 28), mat('#141416')); body.position.copy(mid).setY(TOP + 1 + 4.75); grp.add(this.pick(body, c.id));
       H.forEach((h) => this.leg(grp, ins(h), h.clone().setY(TOP + 1)));
       labelY = 20; if (R.sound) txt = `${c.id} ♪ sounding`;
-    }
+    } else if (C.PARTS[c.type]) { const r = this.addCatalogue(c, grp, H, mid, along, ins, lying, R); labelY = r.labelY; txt = r.txt; }
     this.label(grp, txt, mid.clone().setY(TOP + labelY), Math.max(12, txt.length * 1.7));
   }
   addWire(w, i) {
@@ -264,6 +266,25 @@ class Lab {
   }
 
   // ------------------------------------------------------------ the status board: what's on the bench, readings, problems
+  addSupply(c, x, z) { // a bench power supply: grey case, two lit readouts, red and black terminals
+    const grp = this.group(c), R = this.result.on.comps[c.id] || { v: 0, i: 0 }; grp.position.set(x, 0, z);
+    const face = canvasTex(512, 320, (g) => { g.fillStyle = '#2b2f34'; g.fillRect(0, 0, 512, 320);
+      [[R.v.toFixed(2) + ' V', 30, '#ff5040'], [Math.abs(R.i).toFixed(3) + ' A', 140, R.cc ? '#ffd040' : '#40ff80']].forEach(([t, y, col]) => { g.fillStyle = '#0a0c0e'; g.fillRect(28, y, 300, 92); g.fillStyle = col; g.font = '700 70px "Courier New", monospace'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(t, 318, y + 48); });
+      g.fillStyle = '#c8ccd0'; g.font = '600 26px Inter, sans-serif'; g.textAlign = 'left'; g.fillText(R.cc ? 'CC' : 'CV', 360, 76); g.fillText(`${c.volts} V`, 360, 190); g.fillText(`${c.amps} A max`, 360, 230);
+      g.fillStyle = '#e8322e'; g.beginPath(); g.arc(380, 290, 16, 0, 7); g.fill(); g.fillStyle = '#151515'; g.beginPath(); g.arc(460, 290, 16, 0, 7); g.fill(); });
+    const M = mat('#3b4046', { metalness: 0.3 }), body = this.pick(new THREE.Mesh(new THREE.BoxGeometry(72, 45, 60), [M, M, M, M, mat('#ffffff', { map: face, roughness: 0.4 }), M]), c.id); body.position.y = 22.5; grp.add(body);
+    [['+', '#e8322e', 12], ['-', '#151515', 27]].forEach(([t, col, dx]) => { const post = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 6, 16), mat(col)); post.rotation.x = Math.PI / 2; post.position.set(dx, 4, 32); grp.add(post); this.pinPos[`${c.id}.${t}`] = new THREE.Vector3(x + dx, 4, z + 35); });
+    this.label(grp, `${c.id} supply`, new THREE.Vector3(0, 54, 0), 24);
+  }
+  addSolar(c, x, z) { // a small 6 V panel, tilted to the light
+    const grp = this.group(c); grp.position.set(x, 0, z);
+    const cells = canvasTex(256, 384, (g) => { g.fillStyle = '#0d1a3a'; g.fillRect(0, 0, 256, 384); g.strokeStyle = '#8fa6c8'; g.lineWidth = 2; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * 64, 0); g.lineTo(i * 64, 384); g.stroke(); } for (let j = 0; j <= 3; j++) { g.beginPath(); g.moveTo(0, j * 128); g.lineTo(256, j * 128); g.stroke(); } g.strokeStyle = 'rgba(200,215,240,0.35)'; g.lineWidth = 1; for (let y = 8; y < 384; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); } });
+    const panel = this.pick(new THREE.Mesh(new THREE.BoxGeometry(66, 2.5, 90), [mat('#c0c4c8'), mat('#c0c4c8'), mat('#ffffff', { map: cells, roughness: 0.25, metalness: 0.3 }), mat('#c0c4c8'), mat('#c0c4c8'), mat('#c0c4c8')]), c.id);
+    panel.position.y = 22; panel.rotation.x = -0.45; grp.add(panel);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(4, 30, 4), mat('#888')); leg.position.set(0, 12, -24); grp.add(leg);
+    [['+', '#e8322e', -6], ['-', '#151515', 6]].forEach(([t, col, dx]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 4), mat(col)); b.position.set(dx, 3, 44); grp.add(b); this.pinPos[`${c.id}.${t}`] = new THREE.Vector3(x + dx, 5, z + 44); });
+    this.label(grp, `${c.id} solar ${Math.round(c.light * 100)}% sun`, new THREE.Vector3(0, 52, 0), 30);
+  }
   drawStatus() {
     const W = 1024, H = 720, res = this.result, ws = this.ws;
     const t = canvasTex(W, H, (c) => {
@@ -274,19 +295,21 @@ class Lab {
       const sel = this.selected && ws.comps.find((x) => x.id === this.selected), R = sel && res.on.comps[sel.id];
       if (sel && R) {
         text(c, `${sel.id}`, 40, y, { size: 38, weight: 700, color: '#9fe6f7' });
-        text(c, `${fmtV2(R.v)}   ·   ${C.fmtA(R.i)}   ·   ${C.fmtW(Math.abs(R.p || 0))}`, 170, y, { size: 38, weight: 600, color: '#ffffff' }); y += 56;
+        if (R.text) { y = wrap(c, R.text, 170, y, W - 210, 32, '#ffffff') + 10; }
+        else { text(c, `${fmtV2(R.v)}   ·   ${C.fmtA(R.i)}   ·   ${C.fmtW(Math.abs(R.p || 0))}`, 170, y, { size: 38, weight: 600, color: '#ffffff' }); y += 56; }
         if (res.off && res.off.comps[sel.id]) { text(c, `when the pin is off: ${fmtV2(res.off.comps[sel.id].v)} · ${C.fmtA(res.off.comps[sel.id].i)}`, 170, y, { size: 28, color: '#9fc6d4' }); y += 46; }
       } else {
         const mcus = ws.comps.filter((x) => x.type in C.BOARDS_MCU);
         for (const m of mcus) { const p = Object.entries(m.pins).map(([k, s]) => `${k} ${s.mode === 'blink' ? `blinks ${s.period}s` : s.mode === 'pwm' ? `PWM ${Math.round(s.duty * 100)}%` : s.mode}`).join(' · ') || 'no pins driven yet'; text(c, `${m.id}: ${p}`, 40, y, { size: 30, color: '#dceef4', maxWidth: W - 80 }); y += 46; }
         const leds = ws.comps.filter((x) => x.type === 'led');
         if (leds.length) { text(c, leds.map((l) => `${l.id} ${res.on.comps[l.id]?.i > 0.0005 ? 'lit, ' + C.fmtA(res.on.comps[l.id].i) : 'dark'}`).join(' · '), 40, y, { size: 30, color: '#dceef4', maxWidth: W - 80 }); y += 46; }
+        for (const x of ws.comps.filter((q) => C.PARTS[q.type] && res.on.comps[q.id]?.text).slice(0, 3)) { y = wrap(c, `${x.id}: ${res.on.comps[x.id].text}`, 40, y, W - 80, 28, '#dceef4') + 6; }
         if (!ws.comps.length) { text(c, 'Empty bench. Say “add an Arduino Uno”, or “build a blinking LED circuit”.', 40, y, { size: 30, color: '#dceef4', maxWidth: W - 80 }); y += 46; }
       }
       y += 10;
       const col = { danger: '#ff5a5a', error: '#ff8a3a', warn: '#ffd24a', info: '#8fd8f0' };
       if (!res.issues.length && ws.comps.length) { text(c, '✓ No problems found', 40, y + 14, { size: 32, weight: 600, color: '#6af59a' }); }
-      for (const is of res.issues.slice(0, 4)) {
+      for (const is of res.issues.slice(0, 3)) {
         c.fillStyle = col[is.level]; c.beginPath(); c.arc(54, y + 4, 11, 0, 7); c.fill();
         y = wrap(c, is.text, 80, y + 14, W - 120, 30, '#e8f2f6') + 14;
         if (y > H - 40) break;
@@ -298,7 +321,8 @@ class Lab {
   placeStatus() {
     const [BW] = C.BOARDS[this.ws.board].size, w = Math.max(0.2, BW * this.scale * 0.85);
     this.status.scale.set(w, w * 720 / 1024, 1);
-    this.status.position.set(0, 0.03 + w * 0.36, -0.06 * this.mag / 2.5 - 0.03); // standing behind the breadboard
+    const tall = (this.ws.comps.some((c) => ['supply', 'solar', 'servo', 'motor', 'relay', 'bulb'].includes(c.type)) ? 0.075 : 0.035) * this.mag / 2.5;
+    this.status.position.set(0, tall + w * 0.36, -0.06 * this.mag / 2.5 - 0.03); // standing behind the breadboard, above the tallest parts
     this.status.rotation.x = -0.1;
   }
   highlight() {
@@ -308,19 +332,75 @@ class Lab {
   }
   select(id) { this.selected = id && this.selected !== id ? id : null; this.highlight(); this.drawStatus(); }
 
+  // ------------------------------------------------------------ the wider parts bin
+  addCatalogue(c, grp, H, mid, along, ins, lying, R) {
+    const Roff = this.result.off?.comps[c.id], id = c.id, add = (m) => { grp.add(this.pick(m, id)); return m; };
+    const yaw = Math.atan2(-along.z, along.x), box = (w, h, d, colour, y, o = {}) => { const m = add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), Array.isArray(colour) ? colour : mat(colour, o))); m.position.copy(mid).setY(TOP + y); m.rotation.y = yaw; return m; };
+    const up = (h) => H.forEach((p) => this.leg(grp, ins(p), p.clone().setY(TOP + h)));
+    const printed = (str, w, d, bg = '#151517', fg = '#d8dde2') => canvasTex(Math.round(w * 24), Math.round(d * 24), (g, W2, H2) => { g.fillStyle = bg; g.fillRect(0, 0, W2, H2); g.fillStyle = fg; g.font = `600 ${Math.round(Math.min(H2 * 0.32, W2 / str.length * 1.5))}px Inter, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(str, W2 / 2, H2 / 2); });
+    const topPrinted = (w, h, d, str, bg, y) => { const M = mat(bg), T = mat('#ffffff', { map: printed(str, w, d, bg) }); return box(w, h, d, [M, M, T, M, M, M], y); };
+    const glowAt = (pos, col, scale = 14) => { const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.mgr.glowTex(), color: col, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); gl.position.copy(pos); gl.scale.setScalar(scale); grp.add(gl); return gl; };
+    let labelY = 13, txt = id;
+    switch (c.type) {
+      case 'zener': { const map = canvasTex(64, 256, (g, w, h) => { g.fillStyle = '#e0702a'; g.fillRect(0, 0, w, h); g.fillStyle = '#111'; g.fillRect(0, h * 0.04, w, 30); }); lying(3.8, 1.9, 2.6, mat('#ffffff', { map, transparent: true, opacity: 0.92, roughness: 0.1 })); txt = `${id} ${c.volts} V zener`; break; }
+      case 'schottky': { const map = canvasTex(64, 256, (g, w, h) => { g.fillStyle = '#151515'; g.fillRect(0, 0, w, h); g.fillStyle = '#c9c9c9'; g.fillRect(0, h * 0.04, w, 26); }); lying(5.2, 2.7, 3, mat('#ffffff', { map })); txt = `${id} 1N5819`; break; }
+      case 'inductor': { lying(9, 4.2, 3.5, mat('#2e7d4f', { roughness: 0.4 })); txt = `${id} ${c.value}`; break; }
+      case 'fuse': { lying(14, 5, 4.5, mat(c.blown ? '#3a3026' : '#dfe9ee', { transparent: true, opacity: c.blown ? 0.9 : 0.45, roughness: 0.05 }), (b) => { [-1, 1].forEach((s2) => { const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 3, 16), mat('#c8ccd0', { metalness: 0.9, roughness: 0.25 })); cap.position.y = s2 * 5.5; b.add(cap); }); }); txt = `${id} ${c.amps} A${c.blown ? ' BLOWN' : ''}`; break; }
+      case 'ldr': { up(2); const map = canvasTex(128, 128, (g) => { g.fillStyle = '#d8a060'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#7a2a10'; g.lineWidth = 7; g.beginPath(); for (let i = 0; i < 6; i++) { g.lineTo(24, 18 + i * 18); g.lineTo(104, 27 + i * 18); } g.stroke(); });
+        const d = add(new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 1.6, 24), [mat('#c9a070'), mat('#ffffff', { map }), mat('#c9a070')])); d.position.copy(mid).setY(TOP + 3); txt = `${id} light ${Math.round(c.light * 100)}%`; break; }
+      case 'thermistor': { up(2); const b = add(new THREE.Mesh(new THREE.SphereGeometry(1.9, 18, 12), mat('#202a3a', { roughness: 0.3 }))); b.position.copy(mid).setY(TOP + 3.6); b.scale.y = 1.3; txt = `${id} ${c.temp} °C`; break; }
+      case 'bulb': { up(2); const base = add(new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 6, 20), mat('#c8ccd0', { metalness: 0.9, roughness: 0.3 }))); base.position.copy(mid).setY(TOP + 5);
+        const m = new THREE.MeshStandardMaterial({ color: '#fff6dc', transparent: true, opacity: 0.55, roughness: 0.05, emissive: '#ffb040', emissiveIntensity: 0 });
+        const glass = add(new THREE.Mesh(new THREE.SphereGeometry(6, 24, 16), m)); glass.position.copy(mid).setY(TOP + 13.5);
+        this.leds.push({ comp: c, mat: m, glow: glowAt(glass.position, '#ffc060'), on: R.bright || 0, off: Roff?.bright ?? R.bright ?? 0 }); labelY = 24; txt = `${id} ${c.volts} V bulb`; break; }
+      case 'motor': { up(3); const can = add(new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 25, 28), mat('#c9ced3', { metalness: 0.85, roughness: 0.3 }))); can.position.copy(mid).setY(TOP + 14); can.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), along);
+        const hub = new THREE.Group(); hub.position.copy(mid).setY(TOP + 14).addScaledVector(along, 15); hub.rotation.y = yaw; grp.add(hub);
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 6, 10), mat('#e0e4e8', { metalness: 1 })); shaft.rotation.z = Math.PI / 2; hub.add(shaft);
+        const fan = new THREE.Group(); fan.position.x = 3; hub.add(fan); [0, 1].forEach((k) => { const blade = new THREE.Mesh(new THREE.BoxGeometry(1.2, 22, 4), mat('#ff7a1a')); blade.rotation.x = k * Math.PI / 2; fan.add(blade); });
+        this.spins.push({ obj: fan, on: R.rpm || 0, off: Roff?.rpm ?? R.rpm ?? 0 }); labelY = 30; txt = `${id} motor`; break; }
+      case 'speaker': { up(2); const b = add(new THREE.Mesh(new THREE.CylinderGeometry(14, 12, 5, 32), mat('#1c1c1e'))); b.position.copy(mid).setY(TOP + 5); const cone = add(new THREE.Mesh(new THREE.CylinderGeometry(11, 4, 2, 32, 1, true), mat('#3a3a3e', { side: THREE.DoubleSide }))); cone.position.copy(mid).setY(TOP + 8.4); labelY = 16; txt = `${id} speaker`; break; }
+      case 'switch': { up(1); box(8.6, 4, 3.6, '#1a1a1c', 3); const lever = box(1.6, 3, 1.6, '#e8e8ea', 6.3); lever.position.addScaledVector(along, c.on ? 1.6 : -1.6); txt = `${id} ${c.on ? 'ON' : 'off'}`; break; }
+      case 'rgbled': { const rgb = R.rgb || [0, 0, 0], off = Roff?.rgb || rgb, on = Math.max(...rgb), offB = Math.max(...off);
+        const col = on > 0.02 ? new THREE.Color(rgb[0] / on, (rgb[1] / on) * 0.9, rgb[2] / on) : new THREE.Color('#ffffff'), m = new THREE.MeshStandardMaterial({ color: '#e8eef2', transparent: true, opacity: 0.75, roughness: 0.3, emissive: col, emissiveIntensity: 0 });
+        up(3); const body = add(new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 5.2, 24), m)); body.position.copy(mid).setY(TOP + 6.6); const dome = add(new THREE.Mesh(new THREE.SphereGeometry(2.5, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), m)); dome.position.copy(mid).setY(TOP + 9.2);
+        this.leds.push({ comp: c, mat: m, glow: glowAt(dome.position, col), on, off: offB }); labelY = 17; txt = `${id} RGB`; break; }
+      case 'seg7': { const T = mat('#1a1a1c'), body = box(12.6, 7, 19, [T, T, T, T, T, T], 3.5);
+        const segs = { a: [0, 6.6, 5.4, 1], b: [3, 3.3, 1, 5.4], c: [3, -3.3, 1, 5.4], d: [0, -6.6, 5.4, 1], e: [-3, -3.3, 1, 5.4], f: [-3, 3.3, 1, 5.4], g: [0, 0, 5.4, 1], DP: [5, -6.6, 1, 1] };
+        for (const [k, [sx, sz, w, d]] of Object.entries(segs)) { const m = new THREE.MeshStandardMaterial({ color: '#3a0c0c', emissive: '#ff2a1a', emissiveIntensity: 0 }); const sg = new THREE.Mesh(new THREE.BoxGeometry(w, 0.4, d), m); sg.position.set(sx + sz * 0.09, 3.7, -sz); body.add(sg);
+          this.leds.push({ comp: c, mat: m, glow: null, on: R.seg?.[k] || 0, off: Roff?.seg?.[k] ?? R.seg?.[k] ?? 0 }); }
+        H.forEach((p) => this.leg(grp, ins(p), p.clone().lerp(mid, 0.15).setY(TOP + 0.4))); labelY = 13; txt = `${id}${/“(.)”/.test(R.text || '') ? ' “' + R.text.match(/“(.)”/)[1] + '”' : ''}`; break; }
+      case 'npn': case 'pnp': case 'nmos': case 'pmos': case 'reg': {
+        const model = c.model, to220 = /TIP120|IRLZ|IRF|78|317/.test(model);
+        if (/1117/.test(model)) { up(1.5); topPrinted(6.5, 1.8, 3.5, '1117', '#18181a', 2.4); labelY = 9; }
+        else if (to220) { up(4); topPrinted(10, 9, 4.5, model, '#18181a', 8.5); const tab = box(10, 6.5, 1.3, '#c8ccd0', 16, { metalness: 0.9, roughness: 0.25 }); tab.position.addScaledVector(new THREE.Vector3(along.z, 0, -along.x), -1.6); labelY = 25; }
+        else { up(3); const b = add(new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 4.8, 20, 1, false, 0, Math.PI), mat('#18181a'))); b.position.copy(mid).setY(TOP + 5.4); b.rotation.y = yaw + Math.PI / 2; labelY = 13; }
+        txt = `${id} ${model}`; break; }
+      case 'opamp': case 'timer555': { const n = c.legs.length / 2, len = n * PITCH + 0.6, span2 = H[n - 1].clone().sub(H[0]).setY(0).normalize(), yaw2 = Math.atan2(-span2.z, span2.x), M = mat('#18181a');
+        const T = mat('#ffffff', { map: printed(c.type === 'opamp' ? 'LM358' : 'NE555', len, 6.4) }), body = add(new THREE.Mesh(new THREE.BoxGeometry(len, 3.3, 6.4), [M, M, T, M, M, M])); body.position.copy(mid).setY(TOP + 2.2); body.rotation.y = yaw2;
+        const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.2, 12), mat('#555')); dot.position.copy(H[0]).lerp(mid, 0.55).setY(TOP + 3.9); grp.add(dot);
+        H.forEach((p) => { this.leg(grp, ins(p), p.clone().setY(TOP + 1.6), 0.35); this.leg(grp, p.clone().setY(TOP + 1.6), p.clone().lerp(mid, 0.32).setY(TOP + 1.6), 0.35); });
+        labelY = 9; txt = `${id} ${c.type === 'opamp' ? 'LM358' : '555' + (R.timing ? ` ${R.timing.f >= 1 ? R.timing.f.toFixed(1) + ' Hz' : (1 / R.timing.f).toFixed(1) + ' s'}` : '')}`; break; }
+      case 'relay': { up(1); topPrinted(19, 15.5, 15, R.on ? 'SRD-05VDC · ON' : 'SRD-05VDC', '#1f4fb8', 8.5); labelY = 22; txt = `${id} relay ${R.on ? 'ON' : 'off'}`; break; }
+      case 'servo': { up(2); const b = box(23, 22, 12.2, '#2a5fc8', 13); const horn = new THREE.Mesh(new THREE.BoxGeometry(18, 1.6, 4.5), mat('#f2f2f2')); horn.position.set(-5, 12.2, 0); horn.rotation.y = ((R.angle ?? 90) - 90) * Math.PI / 180; b.add(horn);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 2, 16), mat('#f2f2f2')); cap.position.set(-5, 11.5, 0); b.add(cap); labelY = 31; txt = `${id} ${R.angle != null ? R.angle + '°' : 'servo'}`; break; }
+      default: up(2); box(6, 4, 4, '#555', 3);
+    }
+    return { labelY, txt };
+  }
   update(dt, time) {
     this.t += dt;
     const phase = (s) => (s?.mode === 'blink' ? (this.t % s.period) < s.period / 2 : true);
     const pinState = (mcu, pin) => mcu.pins[pin];
     // anything blinking follows its pin; the solver gave both the on and the off readings
-    const anyBlink = this.ws.comps.find((c) => c.type in C.BOARDS_MCU && Object.values(c.pins).some((p) => p.mode === 'blink'));
-    const blinkOn = anyBlink ? phase(Object.values(anyBlink.pins).find((p) => p.mode === 'blink')) : true;
+    const per = this.result.period, show = per && Math.max(0.12, per.period); // very fast blinking is shown slowed down
+    const blinkOn = per ? (this.t % show) < show * per.duty : true;
     for (const L of this.leds) {
       if (L.builtin) { const s = pinState(L.mcu, L.pin), lit = s && (s.mode === 'high' || (s.mode === 'blink' && phase(s)) || s.mode === 'pwm'); L.mesh.material.color.set(lit ? 0xffa030 : 0x331100); continue; }
       const b = blinkOn ? L.on : L.off, pwm = this.ws.comps.some((c) => c.type in C.BOARDS_MCU && Object.values(c.pins).some((p) => p.mode === 'pwm'));
       const shown = pwm ? b * (Object.values(this.ws.comps.find((c) => c.type in C.BOARDS_MCU)?.pins || {}).find((p) => p.mode === 'pwm')?.duty ?? 1) : b;
-      L.mat.emissiveIntensity = Math.min(2.2, shown * 1.8); L.glow.material.opacity = Math.min(0.95, shown * 0.8); L.glow.scale.setScalar(10 + shown * 12);
+      L.mat.emissiveIntensity = Math.min(2.2, shown * 1.8); if (L.glow) { L.glow.material.opacity = Math.min(0.95, shown * 0.8); L.glow.scale.setScalar(10 + shown * 12); }
     }
+    for (const S of this.spins || []) { const rpm = blinkOn ? S.on : S.off; S.obj.rotation.x += dt * Math.min(5, Math.abs(rpm) / 60) * Math.PI * 2 * Math.sign(rpm); } // shown slowed: a real motor spins too fast to see
     for (const f of this.flows) {
       const I = blinkOn ? f.on : f.off, a = Math.abs(I);
       f.dots.visible = a > 2e-4;
@@ -385,7 +465,7 @@ export class LabBench {
     this.labs.forEach((l, i) => {
       if (l.moved) return;
       const cx = n === 1 ? 630 : n === 2 ? [440, 820][i] : 630 + (i - (n - 1) / 2) * 300;
-      const { position } = place(cx, 545, D, this.s || 1);
+      const { position } = place(cx, 495, D, this.s || 1); // clear of the mute button below
       l.root.position.copy(position); l.root.rotation.set(0, Math.atan2(-position.x, -position.z), 0);
       l.setMag(n > 1 ? 1.8 : this.xr ? 2.5 : 3);
     });
