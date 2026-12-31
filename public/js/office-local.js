@@ -325,7 +325,7 @@ async function xlsx(ExcelJS, spec) {
       Object.assign(ws.getCell(t, 1), { value: 'Total', font: { bold: true } });
       cols.forEach((col, i) => {
         if (i === 0) return;
-        const agg = (typeof sh.totals === 'object' ? sh.totals : {})[col.header] || (['currency', 'number', 'integer'].includes(col.format) ? 'SUM' : null);
+        const agg = typeof sh.totals === 'object' ? sh.totals[col.header] : (['currency', 'number', 'integer'].includes(col.format) ? 'SUM' : null); // named columns only, when given
         if (!agg) return;
         const L = ws.getColumn(i + 1).letter, c = ws.getCell(t, i + 1);
         c.value = { formula: `${agg}(${L}${first}:${L}${last})` };

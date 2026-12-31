@@ -64,8 +64,14 @@ Built and tested in desktop Chromium plus server tests. **It has not yet been ru
 [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
 Third-party assets: three.js (MIT), Inter and Michroma fonts (OFL), Lucide icons (ISC), world-atlas land outlines
-(ISC).
+(ISC), three-bvh-csg and three-mesh-bvh for solid modelling (MIT, `public/vendor/csg/`).
 
 ## Map and data credits
 
 See `public/vendor/geo/CREDITS.txt`: Natural Earth (public domain), GeoNames (CC BY 4.0), NASA GIBS, Open-Meteo (CC BY 4.0), Windy Webcams.
+
+## Shopping lists
+
+Prices come from the Lebanese shops' own public catalogues (Robot Pi Shop, ElectroSlab), and each item is re-checked
+on its live product page before it goes on a list. Parts no shop sells can get an estimate from Gemini, always
+labelled as an estimate and kept out of the verified total.

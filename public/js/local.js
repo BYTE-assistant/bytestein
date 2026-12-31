@@ -132,7 +132,7 @@ async function store(mode, fn) {
   const d = await db();
   return new Promise((res, rej) => { const tx = d.transaction('files', mode); const q = fn(tx.objectStore('files')); tx.oncomplete = () => res(q?.result); tx.onerror = () => rej(tx.error); });
 }
-const MIME = { ino: 'text/plain', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+const MIME = { ino: 'text/plain', stl: 'model/stl', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', txt: 'text/plain' };
 const info = (f) => ({ path: f.path, name: f.path.split('/').pop(), dir: !!f.dir, size: f.size || 0, modified: f.modified, type: f.dir ? 'folder' : f.path.split('.').pop().toLowerCase(), mime: f.mime || '' });
 export const FOLDERS = ['Photos', 'Presentations', 'Documents', 'Spreadsheets']; // where BYTESTEIN puts what it makes
@@ -395,7 +395,7 @@ const HEADSET_NOTES = `
 - You are running entirely on the user's headset, with no BYTESTEIN server. The headset has its own calendar: use add_event, list_events, update_event and delete_event for appointments and schedules (not set_reminder, which is for simple reminders). Email, Google/Outlook calendars, Canva and PDF files are not available in this mode: if the user asks for them, say in one sentence that they need the BYTESTEIN server on a computer, then offer what you can do.
 - Word, PowerPoint and Excel files are created on the headset and saved in Files.
 - Your own knowledge stops around early 2025, and today's date is in the device context. Before answering anything about events, seasons, results, records, people's current roles, prices or anything that may have changed since then, call web_search (Wikipedia) first and answer from it. Never claim something hasn't happened yet just because you don't know about it. You cannot open a specific web page yourself here; for breaking news, say Wikipedia may not have it yet.
-- You can make pictures with make_image; you can see through the headset camera when the user asks what is in front of them.`;
+- You can make pictures with make_image; you can see through the headset camera when the user asks what is in front of them.\n- Prices: never state a price, cost or total from memory. BYTESTEIN checks real prices with its shopping list (Lebanese shops' live pages); tell Mahdi to ask "how much would this cost" or "make a shopping list for …".`;
 const THINK = /<think>[\s\S]*?<\/think>/g;
 
 /** Only real work (files, research, maths, plans) gets Gemini's thinking step; chat and commands answer straight away. */
@@ -948,3 +948,69 @@ export async function writeSketch({ bench, request }) {
   const file = await putFile(path, new Blob([String(j.code || '')], { type: 'text/plain' }), { title: j.name || 'Arduino sketch' });
   return { file, say: String(j.say || ''), code: String(j.code || '') };
 }
+
+// ------------------------------------------------------------------ 3D modelling
+const MODEL_RULES = `You are BYTESTEIN's CAD assistant. A model is a list of simple shapes in millimetres, y up, the ground at y=0. Answer ONLY with JSON:
+{"say": "one short spoken sentence", "ops": [ ...changes in order... ]}
+Shapes: {"id":"S1","kind":"box|cylinder|sphere|cone|torus|wedge|pyramid|hexprism","size":[x,y,z],"pos":[x,y,z] (the shape's centre),"rot":[deg,deg,deg],"cut":false,"round":0,"wall":0,"open":[],"color":"white|silver|grey|black|red|orange|yellow|gold|green|cyan|blue|navy|purple|pink|brown|wood|copper","opacity":1,"label":"short name"}
+size: box [width x, height y, depth z]; cylinder/cone/hexprism [diameter, height, -]; sphere [diameter]; torus [outer diameter, tube thickness, -], lying flat like a ring on a table (rot [90,0,0] stands it up facing front, [0,0,90] stands it up facing sideways — a mug handle on the right side is rot [90,0,0], half inside the wall); wedge: the slope rises along x. {"op":"scale","whole":true,"factor":2} scales everything.
+cut:true subtracts the shape from the whole model (holes, slots, pockets). round: edge radius in mm (boxes). wall: makes the shape a hollow shell with that wall thickness; open: faces of the shell left open, from top, bottom, front, back, left, right ("remove the top face" = wall + open ["top"]).
+Changes: {"op":"add","shape":{...}}  {"op":"set","id":"S1", ...any shape fields to change}  {"op":"remove","id":"S1"}  {"op":"scale","id":"S1 or omit for the whole model","factor":2}  {"op":"move","id":"S1","by":[x,y,z]}  {"op":"rename","name":"..."}
+"this", "it" or "that" means the selected shape (given), or else the last one added. Edit the existing shapes rather than rebuilding; keep ids. Place new parts touching what they attach to ("on top" sits on the top surface, a hole "through" passes fully through). Use real, sensible dimensions when none are given, and say them.`;
+
+/** One JSON answer from Gemini, trying the models in order. */
+async function geminiJson(system, user, maxTokens = 6000) {
+  if (!ready()) throw new LocalError(409, `Add your Gemini key in Settings, under Keys, ${title()}.`);
+  const k = keys();
+  let g = { ok: false, status: 0, text: 'no model answered' };
+  for (const m of [...new Set([...DESIGN_MODELS, k.geminiModel])]) {
+    if (skipModel.get(m) > Date.now()) continue;
+    g = await gemini('/chat/completions', { model: m, reasoning_effort: 'low', max_tokens: maxTokens, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }, 60000, { hedge: false });
+    if (g.ok) break;
+    if ([404, 429].includes(g.status)) skipModel.set(m, Date.now() + (g.status === 404 ? 7 * 86400000 : 3600000));
+    if (g.status === 401 || g.status === 400) break;
+  }
+  if (!g.ok) throw new LocalError(g.status || 502, `I couldn't work that out just now (${geminiWhy(g.text)}).`);
+  try { return JSON.parse((g.json.choices?.[0]?.message?.content || '').replace(/^```(?:json)?\s*|\s*```$/g, '')); }
+  catch { throw new LocalError(502, 'That came back garbled. Please ask again.'); }
+}
+export async function designModel({ request, model, selected }) {
+  const j = await geminiJson(MODEL_RULES, `Model now: ${JSON.stringify({ name: model.name, shapes: model.shapes })}\nSelected: ${selected || 'none'}\n\nRequest: ${request}`);
+  return { say: String(j.say || '').slice(0, 300), ops: Array.isArray(j.ops) ? j.ops.slice(0, 60) : [] };
+}
+
+// ------------------------------------------------------------------ shopping lists
+/** The parts a project needs, with what to search for in an electronics or maker shop. */
+export async function shopParts({ request }) {
+  const j = await geminiJson(`List the parts to buy for the project. Answer ONLY with JSON: {"name":"short project name","lines":[{"part":"clear part name","qty":1,"query":"2-5 words a shop's product title would contain, e.g. \"ultrasonic sensor hc-sr04\""}]}. Real, common parts; quantities as bought; at most 25 lines; no prices.`, request, 3000);
+  return { name: String(j.name || 'Project').slice(0, 60), lines: (Array.isArray(j.lines) ? j.lines : []).slice(0, 25).map((l) => ({ part: String(l.part || '').slice(0, 80), qty: Math.max(1, Math.min(500, Math.round(+l.qty || 1))), query: String(l.query || l.part || '').slice(0, 80), note: '' })).filter((l) => l.part) };
+}
+/** For each part, which of the real shop products fit: a cheap one, a good-value one and a better one. */
+export async function shopPick(lines) {
+  const brief = lines.map((l, i) => `#${i} ${l.part}${l.note ? ` (${l.note})` : ''} ×${l.qty}\n${l.candidates.map((c, k) => `  [${k}] ${c.title} | ${c.shop} | $${(c.price / 100).toFixed(2)}${c.inStock ? '' : ' | out of stock'}`).join('\n') || '  (no products found)'}`).join('\n');
+  const j = await geminiJson(`You match parts to real shop products. For each part # answer with indexes of products that really ARE that part (right type and value; a pack is fine if it contains it): "budget" = the cheapest suitable (compatible clones, e.g. a CH340 Uno, count for budget), "balanced" = best value and quality, "advanced" = the better or official version (may equal balanced). Products named by kind with the value picked on the shop page (e.g. \"Resistor Ohms 1/4 Watt\", \"Resistor KOhms 1/4 Watt\", \"Ceramic capacitor\") DO fit: the value is chosen there. Prefer in-stock. Use null when no product fits; never pick a wrong part. Only when none fit, give "estimate": [low, high] typical price in US dollars for one, as an estimate. Answer ONLY with JSON: {"picks":[{"i":0,"budget":2,"balanced":2,"advanced":5,"estimate":null}, ...]}`, brief, 4000);
+  const out = []; for (const p of Array.isArray(j.picks) ? j.picks : []) if (Number.isInteger(p.i) && lines[p.i]) {
+    const ok = (k) => (Number.isInteger(k) && lines[p.i].candidates[k] ? k : null);
+    out[p.i] = { budget: ok(p.budget), balanced: ok(p.balanced), advanced: ok(p.advanced), estimate: Array.isArray(p.estimate) && p.estimate.every((x) => +x >= 0) ? p.estimate.map(Number) : null };
+  }
+  return out;
+}
+/** The list as a spreadsheet in Documents: one sheet per version, links to every product, and what is verified. */
+export async function shopSheet({ name, list, budget }) {
+  const when = (t) => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const sheets = ['balanced', 'budget', 'advanced'].map((t) => {
+    const tot = list.totals[t];
+    return { name: t[0].toUpperCase() + t.slice(1), title: `${name}: ${t} version`, subtitle: `Prices checked on the shops' own pages, ${when(list.at)}. Estimates are not shop prices.`,
+      kpis: [{ label: 'VERIFIED TOTAL', value: tot.verified / 100, format: 'currency' }, ...(tot.estimate[1] ? [{ label: 'PLUS ESTIMATES', value: `$${(tot.estimate[0] / 100).toFixed(2)}–${(tot.estimate[1] / 100).toFixed(2)}` }] : []), ...(budget ? [{ label: 'YOUR BUDGET', value: budget, format: 'currency' }] : [])],
+      columns: [{ header: 'Part', width: 30 }, { header: 'Qty', format: 'integer', width: 7 }, { header: 'Shop', width: 16 }, { header: 'Product', width: 46 }, { header: 'Unit price', format: 'currency', width: 12 }, { header: 'Line total', format: 'currency', width: 12 }, { header: 'Status', width: 30 }, { header: 'Note', width: 26 }, { header: 'Link', width: 50 }],
+      rows: list.lines.map((l) => { const c = l.tiers[t] || l.tiers.balanced || l.tiers.budget || l.tiers.advanced;
+        if (c) return [l.part, l.qty, c.shop, c.title, c.unit / 100, '=B{r}*E{r}', c.verified ? `Verified ${when(c.checked)}${c.inStock ? '' : ' · OUT OF STOCK'}` : `From shop list ${when(c.checked)} (page didn't answer)`, l.note ? (/^value /.test(l.note) ? `Choose ${l.note.slice(6)} on the page` : l.note) : '', c.url];
+        return [l.part, l.qty, '', l.estimate ? 'Not found in the Lebanese shops' : 'Not found', null, null, l.estimate ? `ESTIMATE $${l.estimate[0]}–${l.estimate[1]} each (not a shop price)` : 'No price', l.note || '', ''];
+      }), totals: { 'Line total': 'SUM' } };
+  });
+  const { blob, extra } = await makeFile('xlsx', { sheets });
+  const file = await saveMade('Documents', `${name} shopping list`, 'xlsx', blob, extra);
+  return file;
+}
+/** Save something BYTESTEIN made into one of the folders. */
+export async function saveMade(folder, name, ext, blob, extra = {}) { const path = await uniquePath(folder, name, ext); return putFile(path, blob, { title: name, ...extra }); }
