@@ -1,0 +1,789 @@
+{
+ "updated": "2026-12-31",
+ "cities": {
+  "Paris": {
+   "lat": 48.8566,
+   "lon": 2.3522,
+   "cams": [
+    {
+     "id": "bnp-e484Ksc",
+     "title": "Sacré-Cœur de Montmartre - Live Webcam 24/7 | PARIS TV",
+     "channel": "PARIS TV"
+    },
+    {
+     "id": "7fLVWiTkCbk",
+     "title": "Live Webcam Paris - La Seine et Notre Dame Ambiance en direct du bateau \"Le Son de la Terr",
+     "channel": "Le Son de la terre"
+    },
+    {
+     "id": "SLVgkWuNFog",
+     "title": "WEBCAM MEUDON EN DIRECT – OBSERVATOIRE DE PARIS & GRANDE COUPOLE | LIVE 24H/24 🔭🌌",
+     "channel": "Webcams Touristiques"
+    }
+   ]
+  },
+  "London": {
+   "lat": 51.5072,
+   "lon": -0.1276,
+   "cams": [
+    {
+     "id": "zMCea32gpmg",
+     "title": "EarthCam Live: Abbey Road Crossing (London, England)",
+     "channel": "EarthCam"
+    },
+    {
+     "id": "2o4fGPEcbhI",
+     "title": "LIVE Notting Hill Gate Station - London 4K Webcam",
+     "channel": "Notting Hill Gate Cam"
+    },
+    {
+     "id": "P-NlDyi02LM",
+     "title": "London Webcam LIVE 4K | London Bridge & River Thames | Golden Hinde",
+     "channel": "Beach Life Cams"
+    },
+    {
+     "id": "83sCcioKwWk",
+     "title": "Tower Bridge Live Webcam, London | View from The Harpy Houseboat",
+     "channel": "Beach Life Cams"
+    },
+    {
+     "id": "QnlyCIEF7Gs",
+     "title": "Epping Signal Cabin, Epping Essex, UK - London Underground Central Line | Railcam LIVE",
+     "channel": "Railcam Live1"
+    }
+   ]
+  },
+  "New York": {
+   "lat": 40.7128,
+   "lon": -74.006,
+   "cams": [
+    {
+     "id": "ZxCeWQ3Lcig",
+     "title": "EarthCam Live: Times Square North 4K",
+     "channel": "EarthCam"
+    },
+    {
+     "id": "VGnFLdQW39A",
+     "title": "24/7 NYC Live Cam | Times Square, skyline, streets, more",
+     "channel": "FOX 5 New York"
+    },
+    {
+     "id": "hWcg3CuCEYA",
+     "title": "EarthCam Live: Herald Square (New York City)",
+     "channel": "EarthCam"
+    },
+    {
+     "id": "dD5BV_lH-0w",
+     "title": "NYC Live Stream 24/7 New York City Live Cams | Times Square, Brooklyn Bridge Sunrises and ",
+     "channel": "ms36K"
+    },
+    {
+     "id": "1k6N-KC--K4",
+     "title": "NYC Live Cam 24/7 | Manhattan Skyline from Queens (Real-Time Weather)",
+     "channel": "RomNYC"
+    }
+   ]
+  },
+  "Tokyo": {
+   "lat": 35.6762,
+   "lon": 139.6503,
+   "cams": [
+    {
+     "id": "dfVK7ld38Ys",
+     "title": "【ライブ】いまの渋谷・スクランブル交差点 ライブカメラ Shibuya Scramble Crossing - Tokyo, Japan Live Cam",
+     "channel": "FNNプライムオンライン"
+    },
+    {
+     "id": "GLQhbRGv5qU",
+     "title": "【LIVE】Tokyo Shinjuku JR Live Cam東京 新宿 鉄道 ライブカメラ OmoideYokocho 2024",
+     "channel": "【LIVE】東京 新宿 鉄道 ライブ Tokyo Shinjuku Live C"
+    },
+    {
+     "id": "dgjPzCCB-Pk",
+     "title": "JAPAN LIVE 24/7 | Tokyo, Osaka, Kyoto | 日本ライブカメラ",
+     "channel": "Drift Live 24"
+    },
+    {
+     "id": "ErHJBXTmm2Q",
+     "title": "【24Ｈ：LIVE】東京 新宿 歌舞伎町 交差点 ライブカメラ / Tokyo Shinjuku Kabukicho Live Camera【テイケイ屋上カメラ】 #靖国通り #４",
+     "channel": "テイケイ公式チャンネル"
+    },
+    {
+     "id": "W0V8-6WrgBY",
+     "title": "[Live] 東京・浜松町駅 ライブカメラ Live Stream of Hamamatsu-cho railway tracks Tokyo",
+     "channel": "共同通信LiveCamera"
+    }
+   ]
+  },
+  "Mecca": {
+   "lat": 21.4225,
+   "lon": 39.8262,
+   "cams": [
+    {
+     "id": "QfzbMgRf3W0",
+     "title": "Makkah Live HD | Mecca Live | Makkah Live Today Now 🕋",
+     "channel": "Muhammad Ali"
+    },
+    {
+     "id": "Cgz1AvK5Wnc",
+     "title": "Makkah Live | بث مباشر مكة المكرمة الآن | Live Kaaba HD 24/7",
+     "channel": "Ar Rahman"
+    },
+    {
+     "id": "IsJTAdC3-Jw",
+     "title": "بث مباشر || قناة القرآن الكريم Makkah Live",
+     "channel": "قناة القران الكريم"
+    },
+    {
+     "id": "NmkVhXV3tpQ",
+     "title": "Makkah Live HD | بث مباشر مكة المكرمة | الحرم المكي مباشر | قناة القرآن الكريم السعودية",
+     "channel": "القرآن الکریم"
+    },
+    {
+     "id": "TIY87TwfTHE",
+     "title": "Makkah Live HD | Mecca Live | Makkah Live Today Now 🕋",
+     "channel": "Ar Rahim ٱلْرَّحِيْمُ"
+    }
+   ]
+  },
+  "Medina": {
+   "lat": 24.4672,
+   "lon": 39.6112,
+   "cams": [
+    {
+     "id": "lsOqkXH9reI",
+     "title": "بث مباشر | قناة السنة النبوية",
+     "channel": "قناة السنة النبوية"
+    }
+   ]
+  },
+  "Karbala": {
+   "lat": 32.616,
+   "lon": 44.0249,
+   "cams": [
+    {
+     "id": "SkZbKUWtWw4",
+     "title": "بث مباشر من العتبتين المقدستين الحسينية والعباسية | Karbala Live",
+     "channel": "الاستفتاءات الشرعية / السيد السيستاني"
+    },
+    {
+     "id": "MZ4VgeLdzxM",
+     "title": "بث مباشر أذان المغرب من العتبة الحسينية والعباسية | كربلاء المقدسة | Karbala live",
+     "channel": "العتبة العباسية المقدسة"
+    },
+    {
+     "id": "bX276Q6zbYA",
+     "title": "بث مباشر لأذان المغرب و صلاة الجماعة من العتبتين الحسينية والعباسية المقدستين | Karbala Li",
+     "channel": "قناة الإمام الرضا العالمیة / IMAM REZA T"
+    },
+    {
+     "id": "UMe_RmoWjZQ",
+     "title": "كربلاء بث مباشر اذان المغرب من العتبة الحسينية والعباسية المقدسة | 21 رجب الاصب | Karbala ",
+     "channel": "باب الرجاء"
+    },
+    {
+     "id": "x28kSm78Di8",
+     "title": "كربلاء مباشر الان من العتبتين الحسينية والعباسية المقدستين| Karbala live",
+     "channel": "سفينة النجاة"
+    }
+   ]
+  },
+  "Najaf": {
+   "lat": 32.0259,
+   "lon": 44.3462,
+   "cams": [
+    {
+     "id": "tAH1qLPhP_g",
+     "title": "#البث_المباشر من مرقد أمير المؤمنين عليه السلام قلدونا الدعاء والزيارة",
+     "channel": "العتبة العلوية المقدسة - قسم الشؤون الدي"
+    }
+   ]
+  },
+  "Mashhad": {
+   "lat": 36.297,
+   "lon": 59.6062,
+   "cams": [
+    {
+     "id": "A2j46Qc8fvk",
+     "title": "پخش زنده | بارگاه ملکوتی امام رضا علیه السلام",
+     "channel": "تلویزیون اینترنتی رضوی"
+    }
+   ]
+  },
+  "Jerusalem": {
+   "lat": 31.7683,
+   "lon": 35.2137,
+   "cams": [
+    {
+     "id": "LAo1ww3zkkQ",
+     "title": "EarthCam Live: Western Wall (Jerusalem, Israel)",
+     "channel": "EarthCam"
+    }
+   ]
+  },
+  "Istanbul": {
+   "lat": 41.0082,
+   "lon": 28.9784,
+   "cams": [
+    {
+     "id": "NndyrF-aEbQ",
+     "title": "[4K] Istanbul 🇹🇷 Hagia Sophia, Iconic Mosques & Stunning Bosphorus Views",
+     "channel": "Florida Deep House"
+    }
+   ]
+  },
+  "Rome": {
+   "lat": 41.9028,
+   "lon": 12.4964,
+   "cams": [
+    {
+     "id": "gXm3PGF4z0s",
+     "title": "Rome Live Cam - St. Peter's Dome, Prati district",
+     "channel": "Webcam Italia"
+    },
+    {
+     "id": "IZtH_58-jKI",
+     "title": "Rome Live Cam - Monte Mario",
+     "channel": "Webcam Italia"
+    },
+    {
+     "id": "-R7pw-KKg1Y",
+     "title": "Roma Five Suites - Piazza Venezia - Live Webcam from Rome",
+     "channel": "Roma Five Suites"
+    }
+   ]
+  },
+  "Venice": {
+   "lat": 45.4408,
+   "lon": 12.3155,
+   "cams": [
+    {
+     "id": "Ts4cAVmJrWE",
+     "title": "4k Venice Live Cam - Laguna of Venice with 4K Cam PTZ 30x - Stream from Cantieri Biasin",
+     "channel": "I Love You Venice"
+    },
+    {
+     "id": "mt7uE-n0YPI",
+     "title": "4K Live Cam of Ponte delle Guglie Venice - View from Hotel Leone Venezia - Live stream ライブ",
+     "channel": "I Love You Venice"
+    },
+    {
+     "id": "EO_1LWqsCNE",
+     "title": "Los Angeles Live Cam · Venice Beach · Venice V Hotel · Live Camera Stream",
+     "channel": "Teleport.camera"
+    },
+    {
+     "id": "r8N6IsoIkTk",
+     "title": "4K Live Webcam on Grand Canal, Venice - Live Stream from Ristorante Trattoria Povoledo",
+     "channel": "I Love You Venice"
+    },
+    {
+     "id": "gzgrofStPJ0",
+     "title": "Venice Italy Live Webcam - Dorsoduro in Live Streaming from Hotel American Dinesen - Full ",
+     "channel": "I Love You Venice"
+    }
+   ]
+  },
+  "Amsterdam": {
+   "lat": 52.3676,
+   "lon": 4.9041,
+   "cams": [
+    {
+     "id": "Gd9d4q6WvUY",
+     "title": "Now4Rent.NL | Amsterdam De Dam | Pan Tilt Zoom Camera | Ultra HD (4K)",
+     "channel": "Now4Rent"
+    },
+    {
+     "id": "TYai2Jk0HP4",
+     "title": "WebCam.NL | damrakbeursplein.amsterdam | live ultraHD PTZ camera Beurs van Berlage, Amster",
+     "channel": "WebCam NL"
+    },
+    {
+     "id": "9Pm6Ji6tm7s",
+     "title": "Movenpick Hotel Livestream Panoramic Rooftop View - Amsterdam Central Station",
+     "channel": "Mövenpick Hotel Amsterdam City Centre"
+    },
+    {
+     "id": "g2lAhHAA1zw",
+     "title": "IJmuiden Port Live Webcam - the gateway to Amsterdam",
+     "channel": "SHIPM8"
+    },
+    {
+     "id": "2tgHBRFHMm8",
+     "title": "Amsterdam De Vijf Bruggen camera 1",
+     "channel": "ProRail"
+    }
+   ]
+  },
+  "Madrid": {
+   "lat": 40.4168,
+   "lon": -3.7038,
+   "cams": [
+    {
+     "id": "8Xni9-xtjNI",
+     "title": "LIVE 24/7 Spanish Family Kitchen Cam · Madrid, Spain | Real Life, No Script · Slow TV",
+     "channel": "The Family M&M"
+    },
+    {
+     "id": "64-uAMdkU9c",
+     "title": "24/7 LIVE Living Room Cam · Real Spanish Family in Madrid | No Script · Slow TV",
+     "channel": "The Family M&M"
+    }
+   ]
+  },
+  "Berlin": {
+   "lat": 52.52,
+   "lon": 13.405,
+   "cams": [
+    {
+     "id": "a6k2evUSFOU",
+     "title": "BerlinWebcam1: Straße des 17.Juni mit S-Bahnbrücke - Skyline hinter den Bäumen des Tiergar",
+     "channel": "Günther Kohlbecker"
+    },
+    {
+     "id": "q5s233GZRXM",
+     "title": "BerlinWebcam2: Blick über die Bäume des Tiergartens hinweg zur südlichen Skyline Berlins",
+     "channel": "Günther Kohlbecker"
+    },
+    {
+     "id": "tw9PIVnDbbA",
+     "title": "Live - Panoramarundblick vom Dach des Corbusierhauses in Berlin - aus ca. 100 m ü NN",
+     "channel": "Turmfalken im Corbusierhaus"
+    },
+    {
+     "id": "qDiC4NUoQ2w",
+     "title": "Live - Turmfalken - Webcam - Corbusierhaus - Berlin (innen I)",
+     "channel": "Turmfalken im Corbusierhaus"
+    }
+   ]
+  },
+  "Zurich": {
+   "lat": 47.3769,
+   "lon": 8.5417,
+   "cams": [
+    {
+     "id": "xaJwb-Yhbr4",
+     "title": "Zürichsee Live Webcam 24/7 – Aurora Livecam Dürnten | Alpenblick, Wetter & Patrouille Suis",
+     "channel": "metacube"
+    }
+   ]
+  },
+  "Moscow": {
+   "lat": 55.7558,
+   "lon": 37.6173,
+   "cams": [
+    {
+     "id": "mFOFyCzV8wM",
+     "title": "Камера Новокосино, Москва, Россия / Live camera Novokosino, Moscow, Russia",
+     "channel": "Novokosino TV"
+    }
+   ]
+  },
+  "Seoul": {
+   "lat": 37.5665,
+   "lon": 126.978,
+   "cams": [
+    {
+     "id": "RVvYQghFCXk",
+     "title": "[4K] Seoul Korea 24/7 한강 라이브캠 Hangang Live Cam 韓国 ソウル ライブカメラ (since 2020)",
+     "channel": "데일리서울 한강 라이브캠"
+    },
+    {
+     "id": "C3hW1VrwmNc",
+     "title": "서울실시간 서울역광장 Live Cam I \"Seoul Station Plaza\". Seoul,Korea I 서울역 서울여행 서울광장 서울시 SeoulStation",
+     "channel": "GiGAeyes Live TV"
+    },
+    {
+     "id": "IcTMxC_k57A",
+     "title": "서울실시간 경복궁 Live Cam I \"Gyeongbokgung\", Seoul, Korea I 광화문 궁 けいふくきゅう 景福宫 서울관광 首爾風景 한국",
+     "channel": "GiGAeyes Live TV"
+    },
+    {
+     "id": "AKcsJqkcRP0",
+     "title": "서울실시간 석촌호수라이브 Live Cam I Seoul, \"Seokchon Lake\", Seoul,Korea I 서울관광지 서울호수 잠실롯데몰 송리단길 잠실소피텔",
+     "channel": "GiGAeyes Live TV"
+    },
+    {
+     "id": "1GBt_oCDqko",
+     "title": "[4K] 서울 동대문 라이브 SEOUL DDP LIVE CAMERA CITYPOP",
+     "channel": "DDP Live Seoul"
+    }
+   ]
+  },
+  "Hong Kong": {
+   "lat": 22.3193,
+   "lon": 114.1694,
+   "cams": [
+    {
+     "id": "MFn_hHtEjzQ",
+     "title": "Hong Kong live camera",
+     "channel": "Hong Kong live camera"
+    },
+    {
+     "id": "GOnFwdeNxGI",
+     "title": "【香港直播】除夕煙花 實時東九龍維港 hk live camera , hong kong live stream, Country & Folk bgm, 輕鬆音樂",
+     "channel": "Marcus Wong"
+    },
+    {
+     "id": "Bv-X2q04Ryc",
+     "title": "香港維多利亞港東面直播 Live cam of Victoria Harbour – Eastern Side in Hong Kong",
+     "channel": "劉博 Eric Lau"
+    }
+   ]
+  },
+  "Singapore": {
+   "lat": 1.3521,
+   "lon": 103.8198,
+   "cams": [
+    {
+     "id": "rQ3VvxadJeo",
+     "title": "【LIVE CAMERA】Downtown Singapore シンガポール ライブカメラ",
+     "channel": "SingReef"
+    },
+    {
+     "id": "uDdGLd5ML8s",
+     "title": "【LIVE CAMERA】Downtown Singapore Coastal View",
+     "channel": "SingReef"
+    },
+    {
+     "id": "SxzLPHGBkIc",
+     "title": "Live: RailCam Singapore (SMRT)",
+     "channel": "RailCam Singapore"
+    }
+   ]
+  },
+  "Bangkok": {
+   "lat": 13.7563,
+   "lon": 100.5018,
+   "cams": [
+    {
+     "id": "UemFRPrl1hk",
+     "title": "El Gaucho | Soi 11 | Sukhumvit Road | Bangkok | Thailand | Live Street Webcam | 2160p 4K",
+     "channel": "The Real Samui Webcam"
+    },
+    {
+     "id": "Q71sLS8h9a4",
+     "title": "El Gaucho | Soi 19 | Sukhumvit Road | Bangkok | Thailand | Live Street Webcam | 2160p 4K",
+     "channel": "The Real Samui Webcam"
+    },
+    {
+     "id": "yiuvnpY7ncQ",
+     "title": "Chao Phraya River, Bangkok, Thailand | Jack's Bar | Live Camera Stream",
+     "channel": "Randomly Entertained"
+    }
+   ]
+  },
+  "Sydney": {
+   "lat": -33.8688,
+   "lon": 151.2093,
+   "cams": [
+    {
+     "id": "5uZa3-RMFos",
+     "title": "WebcamSydney 1 Live Stream of Harbour 24/7 (~4K)",
+     "channel": "WebcamSydney"
+    }
+   ]
+  },
+  "Los Angeles": {
+   "lat": 34.0522,
+   "lon": -118.2437,
+   "cams": [
+    {
+     "id": "EO_1LWqsCNE",
+     "title": "Los Angeles Live Cam · Venice Beach · Venice V Hotel · Live Camera Stream",
+     "channel": "Teleport.camera"
+    },
+    {
+     "id": "5OQkDgsIhHk",
+     "title": "Downtown Los Angeles 57th Floor Live 24/7 | 4K Skyline Cam, Sunsets & City Lights",
+     "channel": "FaireFilm"
+    },
+    {
+     "id": "0HrYYP33lds",
+     "title": "Downtown Los Angeles Live Cam - Thur Dec 31, 2026 AM",
+     "channel": "Dcline One"
+    },
+    {
+     "id": "v97JpT3ZA0w",
+     "title": "LIVE Santa Monica Beach & Pier Cam: California | explore.org",
+     "channel": "Explore Big Surf, Beaches and Sunsets"
+    }
+   ]
+  },
+  "Las Vegas": {
+   "lat": 36.1699,
+   "lon": -115.1398,
+   "cams": [
+    {
+     "id": "i_zHnBgVPeQ",
+     "title": "LIVE: Las Vegas Strip Stream | Real-Time View",
+     "channel": "LV Strip Cam"
+    },
+    {
+     "id": "uaIhqF1hz0I",
+     "title": "Fremont Street LIVE ◆ CAMERA 2 - BRAND NEW ◆ 24/7 View of Downtown Las Vegas",
+     "channel": "Justin Clouse"
+    },
+    {
+     "id": "T9me0N2i2M4",
+     "title": "Las Vegas City Hall Roof Cam- Live",
+     "channel": "City of Las Vegas TV"
+    },
+    {
+     "id": "TKFGGr8UpaU",
+     "title": "Las Vegas: Aerie View Live",
+     "channel": "AE Signage"
+    },
+    {
+     "id": "9qlzfZ8oT-o",
+     "title": "Las Vegas Civic Center Roof Cam- Live",
+     "channel": "City of Las Vegas TV"
+    }
+   ]
+  },
+  "Miami": {
+   "lat": 25.7617,
+   "lon": -80.1918,
+   "cams": [
+    {
+     "id": "NGkc-2iuhCw",
+     "title": "Miami LIVE Cam | MacArthur Causeway, Biscayne Bay & Miami Skyline 24/7",
+     "channel": "Ozolio Live"
+    },
+    {
+     "id": "S6-nUA639zE",
+     "title": "Sunny Isles Beach - Miami, FL - Live Cam",
+     "channel": "World Live Cams"
+    },
+    {
+     "id": "H91O7OQudcc",
+     "title": "Sunny Isles Beach - Miami, Florida - Live Cam",
+     "channel": "Earth Watch Live"
+    },
+    {
+     "id": "f-iNvCTTZo0",
+     "title": "LIVE Miami Rail Cam | Metrorail Transfer Station | Trains 24/7",
+     "channel": "Cruise Ships Live"
+    },
+    {
+     "id": "W-GisdZvfG4",
+     "title": "Miami Live Cam 24/7: PortMiami Cruise Ships, Biscayne Bay Superyachts & Tides | YachtWay",
+     "channel": "YachtWay"
+    }
+   ]
+  },
+  "Chicago": {
+   "lat": 41.8781,
+   "lon": -87.6298,
+   "cams": [
+    {
+     "id": "68s4VQM5Ku0",
+     "title": "Chicago LIVE Cam | Trains, Skyline & City Life | Oak Park, Illinois",
+     "channel": "Where The Rails Go"
+    },
+    {
+     "id": "DcbDohUnv6c",
+     "title": "Chicago & North Western Power House Live Webcam (East) - Chicago, IL #SteelHighway",
+     "channel": "Steel Highway Railcams"
+    },
+    {
+     "id": "W9ghgZD6Ugw",
+     "title": "EarthCam Live: Chicago Skydeck Cam (Chicago, IL)",
+     "channel": "EarthCam"
+    },
+    {
+     "id": "r3qva6PZct8",
+     "title": "Chicago LIVE Webcam",
+     "channel": "Chicago Southern Skyline"
+    },
+    {
+     "id": "grl50cJ7Fq0",
+     "title": "Chicago & North Western Power House Live Webcam (CTA) - Chicago, IL #SteelHighway",
+     "channel": "Steel Highway Railcams"
+    }
+   ]
+  },
+  "San Francisco": {
+   "lat": 37.7749,
+   "lon": -122.4194,
+   "cams": [
+    {
+     "id": "BSWhGNXxT9A",
+     "title": "Mersea Restaurant LIVE Bay View · San Francisco Skyline, Golden Gate & Luxury Waterfront 🌉",
+     "channel": "Teleport.camera"
+    },
+    {
+     "id": "CXYr04BWvmc",
+     "title": "San Francisco-Oakland Bay Bridge Live Camera | 24/7 Stream",
+     "channel": "ABC7 News Bay Area"
+    },
+    {
+     "id": "46UxBBAzSaY",
+     "title": "Golden Gate Bridge Live Cam 4K 🌉 San Francisco Sunset & Palace of Fine Arts + 528 Hz Piano",
+     "channel": "Golden Gate Bridge Livestream"
+    },
+    {
+     "id": "UCQivLGCx9c",
+     "title": "Pier 39 - San Francisco, California - Live Cam",
+     "channel": "Earth Watch Live"
+    },
+    {
+     "id": "YVGd2idi9Dc",
+     "title": "San Francisco Live Webcam 4K | Dolphin Club, Golden Gate Bridge & Aquatic Park | 24/7",
+     "channel": "John Renko"
+    }
+   ]
+  },
+  "Toronto": {
+   "lat": 43.6532,
+   "lon": -79.3832,
+   "cams": [
+    {
+     "id": "4538WN8qSoc",
+     "title": "Toronto Windsurfing Club Live Camera",
+     "channel": "Toronto Windsurfing Club"
+    },
+    {
+     "id": "HongS1sx4pY",
+     "title": "Live Toronto Railcam • GO Train, VIA Rail & Amtrak Tracker | Gardiner Expressway Traffic H",
+     "channel": "TorontoLive4k"
+    },
+    {
+     "id": "HRV54zBeG-0",
+     "title": "Toronto LIVE 🇨🇦 | Gardiner Traffic + Downtown Skyline | 4K",
+     "channel": "Toronto Live View"
+    },
+    {
+     "id": "1Wx4vPXBtyY",
+     "title": "Toronto Windsurfing Club Live Camera (close-up)",
+     "channel": "Toronto Windsurfing Club"
+    },
+    {
+     "id": "Mb5uJu-64UA",
+     "title": "Buffalo Toronto Public Media Roof Cam",
+     "channel": "Buffalo Toronto Public Media"
+    }
+   ]
+  },
+  "Niagara Falls": {
+   "lat": 43.0962,
+   "lon": -79.0377,
+   "cams": [
+    {
+     "id": "qx7gry390YA",
+     "title": "EarthCam Live: Niagara Falls",
+     "channel": "EarthCam"
+    },
+    {
+     "id": "PS46DvoJY-c",
+     "title": "Niagara Falls LIVE Cam",
+     "channel": "The Currie’s"
+    },
+    {
+     "id": "DbsjV_O67Ts",
+     "title": "Niagara Falls LIVE Cam 2",
+     "channel": "The Currie’s"
+    }
+   ]
+  },
+  "Rio de Janeiro": {
+   "lat": -22.9068,
+   "lon": -43.1729,
+   "cams": [
+    {
+     "id": "1wHvXwpc1Kk",
+     "title": "Webcam Rio de Janeiro Copacabana Posto 6 - 4k",
+     "channel": "Homes in Rio"
+    },
+    {
+     "id": "Bz9Hkrk1NcY",
+     "title": "Panorama Webcam Rio de Janeiro - Copacabana beach - Posto 6",
+     "channel": "Homes in Rio"
+    },
+    {
+     "id": "orCBauPfINw",
+     "title": "Rio de Janeiro Cam - Copacabana Posto 3",
+     "channel": "Homes in Rio"
+    },
+    {
+     "id": "tW-a_IFkfXQ",
+     "title": "Rio Live Cam - Queima de Fogos ao redor do mundo e em Copacabana AO VIVO | Réveillon Rio 3",
+     "channel": "Rio World Live Cam"
+    }
+   ]
+  },
+  "Doha": {
+   "lat": 25.2854,
+   "lon": 51.531,
+   "cams": [
+    {
+     "id": "gmgk8oJnhPM",
+     "title": "LIVE: Middle East real-time cameras from Iran, Israel, Qatar and more",
+     "channel": "Intel Cams | OSINT"
+    }
+   ]
+  },
+  "Reykjavik": {
+   "lat": 64.1466,
+   "lon": -21.9426,
+   "cams": [
+    {
+     "id": "qkSvU9j4kqM",
+     "title": "Live Now: 24/7 Iceland Volcano Watch (Multi-cams)",
+     "channel": "afarTV"
+    },
+    {
+     "id": "8VjPqa2go6o",
+     "title": "🌋 LIVE: Iceland Volcano & Fagradalsfjall | 24/7 Webcam from Þorbjörn",
+     "channel": "Fridriksson"
+    },
+    {
+     "id": "C_xt5Z9ZHxg",
+     "title": "LIVE 4K VR180° Stand in Iceland’s Active Volcanic Landscape (Cam C)",
+     "channel": "afarTV"
+    },
+    {
+     "id": "NHWYF3BfBkA",
+     "title": "Live Now: 24/7 Iceland Volcano Watch in 4K Ultra HD (Cam D)",
+     "channel": "afarTV"
+    },
+    {
+     "id": "E_4y8jgvSRA",
+     "title": "Live Now: 24/7 Iceland Volcano Watch in 4K Ultra HD (Cam B)",
+     "channel": "afarTV"
+    }
+   ]
+  },
+  "Honolulu": {
+   "lat": 21.3069,
+   "lon": -157.8583,
+   "cams": [
+    {
+     "id": "YN_hKunSIg0",
+     "title": "Waikiki Beach LIVE Cam | Waikiki Beach Marriott Resort & Spa, Hawaii",
+     "channel": "Ozolio Live"
+    },
+    {
+     "id": "kCPppYpcY_s",
+     "title": "Park Shore Waikiki Hotel Live Cam | Waikiki Beach, Honolulu",
+     "channel": "Ozolio Plus"
+    },
+    {
+     "id": "cU5qRVlQVOs",
+     "title": "Waikiki Live Cam - Diamond Head View",
+     "channel": "uberjeph"
+    },
+    {
+     "id": "vZw4VOULWEM",
+     "title": "Waikiki Live Cam - Makai (Ocean) View",
+     "channel": "uberjeph"
+    },
+    {
+     "id": "_tF6BRZxzXI",
+     "title": "Waikiki Beach Webcam | Waikiki Beach Marriott Resort & Spa | Honolulu, Hawaii",
+     "channel": "Ozolio Plus"
+    }
+   ]
+  }
+ }
+}

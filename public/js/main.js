@@ -26,7 +26,7 @@ import * as music from './music.js';
 import * as calendar from './calendar.js';
 import * as calls from './calls.js';
 import { PhotoSphere, findViews } from './travel.js';
-import { CamWall, findCams } from './cameras.js';
+import { CamWall, findCams, findLiveCams } from './cameras.js';
 import { LabBench } from './lab.js';
 import { ModelStage } from './modeller.js';
 import { PerfView } from './perfview.js';
@@ -372,7 +372,7 @@ function start() {
       setActive: (h) => holo.setActive(h),
       closedSpecs: () => holo.closed || [],
     },
-    cams: { find: (o) => findCams(o), wall: camWall },
+    cams: { find: (o) => findCams(o), findLive: (o) => findLiveCams(o), wall: camWall },
     lab: { bench: () => bench, circuit },
     model: () => modelStage,
     perf: () => perfView,
