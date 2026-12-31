@@ -13,6 +13,7 @@ const defaults = {
   followMe: true, // in the headset the dashboard glides back in front of you when you turn or walk
   moved: {}, // panels you moved with a controller: id -> [x, y, z, yaw] in dashboard space
   cameraAI: true,
+  holoColour: false, // holograms start in their true colours instead of hologram orange
   uiDistance: 1.8, // metres, in the headset
   uiScale: 1.0,
 };

@@ -263,6 +263,7 @@ function start() {
     showMap: () => showMap(),
     voice,
     applyTheme,
+    holoColour: (on) => holo.items.forEach((x) => { if (x.kind !== 'globe') x.trueColor = on ? 1 : 0; }),
     recenter: () => recenter(),
     relayout: () => layout(),
     resetLayout: () => resetLayout(),

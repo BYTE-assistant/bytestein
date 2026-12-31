@@ -664,7 +664,8 @@ export class Windows {
         pillButton(ctx, T, p, k + 'p', p.w - 64, y + 2, 40, 28, '+', () => shift(k, 1));
         y += 40;
       }
-      y = this.para(ctx, T, p, 'The layout is identical in both themes. Your choice is saved on this headset.', y + 4, { size: 12 });
+      opt('hc', 'Holograms', [[false, 'Hologram orange'], [true, 'True colours']], !!prefs.holoColour, (v) => { savePrefs({ holoColour: v }); this.h.holoColour?.(v); });
+      y = this.para(ctx, T, p, 'The layout is identical in both themes. Holograms start in the colour you pick here; say “true colours” or “hologram colours” to switch one at any time. Your choices are saved on this headset.', y + 4, { size: 12 });
     } else if (tab === 'voice') {
       opt('vo', 'Answers', [[true, 'Voice only'], [false, 'Voice + text']], prefs.voiceOnly, (v) => { savePrefs({ voiceOnly: v }); if (v) this.h.assistant.caption(''); });
       opt('bi', 'Interrupt Byte by speaking', [[true, 'On'], [false, 'Off']], prefs.bargeIn, (v) => savePrefs({ bargeIn: v }));
