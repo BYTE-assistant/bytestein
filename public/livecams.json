@@ -211,13 +211,33 @@
    ]
   },
   "Jerusalem": {
-   "lat": 31.7683,
-   "lon": 35.2137,
+   "lat": 31.7767,
+   "lon": 35.2345,
    "cams": [
     {
      "id": "LAo1ww3zkkQ",
-     "title": "EarthCam Live: Western Wall (Jerusalem, Israel)",
-     "channel": "EarthCam"
+     "title": "EarthCam Live: Western Wall  (Jerusalem, Israel)",
+     "channel": ""
+    },
+    {
+     "id": "LMHUcDktP-w",
+     "title": "The Western Wall - Main Plaza  Live Cam  | מצלמות הכותל",
+     "channel": ""
+    },
+    {
+     "id": "Y3v2WGY-SDc",
+     "title": "Западной стены в Иерусалиме | הכותל | The Western Wall",
+     "channel": ""
+    },
+    {
+     "id": "AKGqd20ik_A",
+     "title": "Western Wall, the Kotel.",
+     "channel": ""
+    },
+    {
+     "id": "zp6LNSoq000",
+     "title": "Western Wall, Temple Archaeological Park",
+     "channel": ""
     }
    ]
   },
@@ -782,6 +802,33 @@
      "id": "_tF6BRZxzXI",
      "title": "Waikiki Beach Webcam | Waikiki Beach Marriott Resort & Spa | Honolulu, Hawaii",
      "channel": "Ozolio Plus"
+    }
+   ]
+  },
+  "Eilat": {
+   "lat": 29.5577,
+   "lon": 34.9519,
+   "cams": [
+    {
+     "id": "7t21fq-hh-4",
+     "title": "שוניות אילת Live Stream - שונית רדודה",
+     "channel": ""
+    }
+   ]
+  },
+  "Karmiel": {
+   "lat": 32.919,
+   "lon": 35.2901,
+   "cams": [
+    {
+     "id": "1h5VDkpc9ZM",
+     "title": "Israel Live Stream | Karmiel City | North-East (419)",
+     "channel": ""
+    },
+    {
+     "id": "lgyb0EnDsMg",
+     "title": "LIVE: Northern Israel Skyline | 24/7 Live Camera | Free to Embed",
+     "channel": ""
     }
    ]
   }

@@ -907,6 +907,7 @@ export class Assistant {
     if (!r.error && !r.cams.length && !country && localKeys().windy) r = await C.find({ ...q, radius: 150 }); // a wider circle
     if (r.error && liveCams.length) r = { cams: [] };
     if (!r.error) r = { cams: [...liveCams, ...r.cams.slice(0, Math.max(2, 6 - liveCams.length))] };
+    if (!r.error) { const favs = C.favsFor({ name: label, lat: country ? null : lat, lon: country ? null : lon }); r = { cams: [...favs, ...r.cams.filter((x) => !favs.some((f) => f.id === x.id))].slice(0, 8) }; } // your priority cameras first
     if (r.error) { await say(r.error === 'badkey' ? `Windy didn't accept the camera key, ${this.title}. Check it in Settings, under Keys.` : `I couldn't reach the camera service just now, ${this.title}. If it keeps happening, check the Windy key in Settings, under Keys.`); return 0; }
     if (!r.cams.length) { await say(`I found no public cameras around ${label}, ${this.title}.`); return 0; }
     const globe = this.ui.holo.all?.().find((x) => x.kind === 'globe');
@@ -921,7 +922,7 @@ export class Assistant {
 
   async camTap(s) {
     const r = this.ui.cams.wall.tap(s), say = async (m) => { this.caption(m); await this.voice.speak(m); };
-    if (r === 'big') await say(`${s.cam.title}${s.cam.live ? '. Tap again for the live stream.' : '. Tap again for its timelapse.'}`);
+    if (r === 'big') await say(`${s.cam.title.split(/[|•]/)[0].trim()}${s.cam.live ? '. Tap again to watch it live' : '. Tap again for its timelapse'}${this.ui.cams.isFav(s.cam) ? '.' : ', or say prioritize this camera.'}`);
     else if (r === 'live') await say(`Opening the live video, ${this.title}.`);
     else if (r === 'timelapse') await say(`This camera has no live stream, ${this.title}, so I'm opening today's timelapse. It's recorded, not live.`);
   }
@@ -930,7 +931,7 @@ export class Assistant {
     const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
     const W = this.ui.cams?.wall; if (!W) return false;
     const say = async (m) => { this.caption(m); await this.voice.speak(m); };
-    if (W.open && /\b(?:close|hide|remove|turn off|get rid of)\b.*\b(?:all (?:the )?)?(?:cameras?|feeds?|camera feeds?)\b/.test(c)) {
+    if (W.open && !/priorit|favou?rite|\bpin/.test(c) && /\b(?:close|hide|remove|turn off|get rid of)\b.*\b(?:all (?:the )?)?(?:cameras?|feeds?|camera feeds?)\b/.test(c)) {
       this.caption(command, 'user');
       if (/\b(?:this|that|the selected|the big)\b/.test(c) && W.selected()) { W.close(W.selected()); await say(`Closed, ${this.title}.`); } else { W.closeAll(); await say(`Cameras closed, ${this.title}.`); }
       return true;
@@ -938,6 +939,24 @@ export class Assistant {
     if (W.open && /\b(?:minimi[sz]e|shrink|smaller)\b.*\bcameras?\b|\bcameras?\b.*\b(?:smaller|minimi[sz]ed?)\b/.test(c)) { this.caption(command, 'user'); W.setSmall(true); await say(`Done, ${this.title}.`); return true; }
     if (W.open && /\b(?:bigger|larger|full size|restore)\b.*\bcameras?\b|\bcameras?\b.*\b(?:bigger|larger|full size)\b/.test(c)) { this.caption(command, 'user'); W.setSmall(false); await say(`Done, ${this.title}.`); return true; }
     if (W.open && /^(?:open|play|show) (?:the |this |that )?(?:live )?(?:stream|camera|feed)$/.test(c) && W.selected()) { this.caption(command, 'user'); await this.camTap(W.selected()); return true; }
+    // priority cameras: "prioritize this camera", "make the Western Wall camera a priority", "remove the priority", "show my priority cameras"
+    const C = this.ui.cams;
+    if (/^(?:show|open|bring up)(?: me)? (?:my |the )?(?:priority|prioriti[sz]ed|favou?rite|pinned|saved) (?:cameras?|cams|feeds?)$/.test(c)) {
+      this.caption(command, 'user'); const favs = C.favs();
+      if (!favs.length) { await say(`You have no priority cameras yet, ${this.title}. Bring a camera closer and say prioritize this camera.`); return true; }
+      const globe = this.ui.holo.all?.().find((x) => x.kind === 'globe'); W.add(favs.slice(0, 8), globe?.root || null);
+      await say(`Your ${favs.length} priority camera${favs.length > 1 ? 's' : ''}, ${this.title}.`); return true;
+    }
+    const pm = c.match(/^(?:please )?(?:(un)?prioriti[sz]e|(un)?pin|(un)?favou?rite|make|set|keep|remove|take|drop)\b(?: the| this| that)? ?(.*?)\s*(?:cam(?:era)?|feed|stream)?\s*(?:as |a |my |the )*(priority|favou?rite|first|from (?:my )?priorit(?:y|ies)|off (?:my )?priorit(?:y|ies)|priority off)?$/);
+    if (W.open && pm && /priorit|pin|favou?rite|first/.test(c) && /camera|cam\b|feed|stream|this|that|priorit|pin/.test(c)) {
+      const off = !!(pm[1] || pm[2] || pm[3]) || /^(?:remove|take|drop)\b|\bfrom (?:my )?priorit|\boff\b|\bun(?:prioriti|pin)/.test(c);
+      const words = (pm[4] || '').replace(/\b(?:this|that|the|one|camera|cam|feed|stream|a|as|my)\b/g, '').trim();
+      const s = words ? W.screens.find((x) => x.cam.title.toLowerCase().includes(words) || (x.cam.city || '').toLowerCase().includes(words)) : W.selected() || (W.screens.length === 1 ? W.screens[0] : null);
+      this.caption(command, 'user');
+      if (!s) { await say(`Which camera, ${this.title}? Tap one to bring it closer, then say prioritize this camera.`); return true; }
+      C.setFav(s.cam, !off); s.drawBar();
+      await say(off ? `Done, ${this.title}. ${s.cam.title.split(/[|•·-]/)[0].trim()} is no longer a priority.` : `Done, ${this.title}. ${s.cam.title.split(/[|•·-]/)[0].trim()} will always come up first.`); return true;
+    }
     let m = c.match(/^(?:show me |find |open |bring up |what are )?(?:the |some |all |any )?(?:available |public |live |street )*(?:cameras?|webcams?|cams|camera feeds?|feeds)\s+(?:in|of|at|across|around|near|from|over)\s+(.+)$/)
       || c.match(/^(?:show me |take me to )?the streets of (.+)$/) || c.match(/^(?:show me )?(?:live |public )*(?:cameras?|webcams?) (?:near|around) (me|here|this location|this place|where i am)$/);
     let places = null;
