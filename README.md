@@ -65,3 +65,7 @@ Built and tested in desktop Chromium plus server tests. **It has not yet been ru
 
 Third-party assets: three.js (MIT), Inter and Michroma fonts (OFL), Lucide icons (ISC), world-atlas land outlines
 (ISC).
+
+## Map and data credits
+
+See `public/vendor/geo/CREDITS.txt`: Natural Earth (public domain), GeoNames (CC BY 4.0), NASA GIBS, Open-Meteo (CC BY 4.0), Windy Webcams.

@@ -6,6 +6,7 @@ import BRAIN from './brain-data.js';
 import * as calendar from './calendar.js';
 import * as timers from './timers.js';
 import { makeFile } from './office-local.js';
+import { vehicleParts, VEHICLE_RULES } from './vehicle.js';
 
 const FISH = 'https://api.fish.audio/v1/tts';
 // Google's Gemini: chat, hearing and eyes through its OpenAI-compatible endpoint; images through its own endpoint.
@@ -14,7 +15,7 @@ const WIKI = 'https://en.wikipedia.org';
 const KEYS = 'bytestein.local.keys', MEM = 'bytestein.local.memory', REM = 'bytestein.local.reminders',
   CONV = 'bytestein.local.conversation', USAGE = 'bytestein.local.usage';
 const DEFAULTS = { gemini: '', geminiModel: 'gemini-flash-lite-latest', imageModel: 'gemini-2.5-flash-image',
-  fish: '', voice: '', fishModel: 's2.1-pro-free', ttsProvider: 'fish', title: 'Mahdi Sir' };
+  fish: '', voice: '', windy: '', fishModel: 's2.1-pro-free', ttsProvider: 'fish', title: 'Mahdi Sir' };
 
 // ------------------------------------------------------------------ small storage helpers
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -54,7 +55,7 @@ export function takeSetupFromHash() {
   try {
     const k = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
     const pick = {};
-    for (const f of ['gemini', 'fish', 'voice']) if (typeof k[f] === 'string') pick[f] = k[f].trim();
+    for (const f of ['gemini', 'fish', 'voice', 'windy']) if (typeof k[f] === 'string') pick[f] = k[f].trim();
     saveKeys(pick);
     // phone calls: { to, sid, token, from, gh } — set up once BYTESTEIN has started (see main.js)
     if (k.calls && typeof k.calls === 'object') sessionStorage.setItem('bytestein.calls.pending', JSON.stringify(k.calls));
@@ -313,16 +314,16 @@ async function makeImage(a, ctx) {
 }
 
 /** A picture from Pollinations (free, no key). If the free limit is busy, waits the time it asks (once). */
-async function pollinations(prompt) {
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 900))}?width=1280&height=896&nologo=true&seed=${Math.floor(Math.random() * 1e6)}`;
-  for (let attempt = 0; attempt < 2; attempt++) {
+async function pollinations(prompt, { width = 1280, height = 896 } = {}) {
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 900))}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1e6)}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
     let r;
     try { r = await fetch(url, { signal: AbortSignal.timeout(120000) }); } catch { return { error: 'The picture service did not answer. Tell the user to try again in a minute.' }; }
     const type = r.headers.get('content-type') || '';
     if (r.ok && type.startsWith('image/')) return { blob: await r.blob() };
     const j = await r.json().catch(() => ({}));
     const wait = +((j.error?.message || '').match(/Retry after (\d+)s/) || [])[1];
-    if (attempt === 0 && wait && wait <= 50) { await new Promise((ok) => setTimeout(ok, (wait + 1) * 1000)); continue; }
+    if (attempt < 2 && wait && wait <= 60) { await new Promise((ok) => setTimeout(ok, (wait + 1) * 1000)); continue; }
     return { error: r.status === 402 ? 'The free picture service allows one picture every 45 seconds. Tell the user to ask again in a minute.' : `The picture service failed (${r.status}). Tell the user plainly; do not describe an image as if you made one.` };
   }
   return { error: 'The picture service is busy. Tell the user to try again in a minute.' };
@@ -514,9 +515,11 @@ let holoContext = () => '';
 export function setHoloContext(fn) { holoContext = () => { try { const t = fn(); return t ? '\n' + t : ''; } catch { return ''; } }; }
 
 const HOLO_RULES = `You design holograms for BYTESTEIN, a mixed-reality assistant. A hologram is an accurate 3D model built from parts, shown as glowing dots.
-Answer with JSON only: {"name": short title (2-4 words), "say": one or two spoken sentences to the user (address him as Mahdi Sir once, no lists), "parts": [...], "facts": [up to 5 short facts, each "Label: value" when it is a figure, e.g. "Height: 330 m"]}.
+Answer with JSON only: {"dims": the real key measurements you build from, in metres (e.g. {"length": 4.92, "width": 2.02, "height": 1.77, "wheelbase": 2.995, "wheel_diameter": 0.78, "ground_clearance": 0.2} for a car, or height/width/depth/tiers for a building), "name": short title (2-4 words), "say": one or two spoken sentences to the user (address him as Mahdi Sir once, no lists), "parts": [...], "facts": [up to 5 short facts, each "Label: value" when it is a figure, e.g. "Height: 330 m"]}.
 
-ACCURACY COMES FIRST. If it is a real thing (a building, landmark, vehicle, animal, object), reproduce the REAL one, not a generic version:
+ACCURACY COMES FIRST. If it is a real thing (a building, landmark, vehicle, animal, object), reproduce the REAL one, not a generic version. A named product is that exact product: "a Mercedes GLE" must be recognisably a Mercedes-Benz GLE (its current generation, its proportions, roofline, grille, headlight and taillight shapes, wheel size), not a generic SUV; an iPhone 16 Pro is not a generic phone; a lion is not a generic cat.
+- VEHICLES: body = one "hull" traced from the real side profile; the cabin/greenhouse = a second "hull" (with tumble) or merged into the body's outline; windows as thin dark hulls or planes following the glass shape; wheels as cylinders rotated 90° about x (correct diameter, track and wheelbase); plus the signature details (grille shape and logo, headlights, taillights, mirrors, roof rails, door lines, bumpers, exhaust).
+- ANIMALS and CHARACTERS: hulls and capsules for body, head and limbs in the real proportions and pose.
 - Recall its real dimensions (height, width, number of floors/sections, proportions) and use them in metres.
 - Copy its real silhouette and structure: the exact number of towers, tiers, columns, arches, windows rows, wheels, legs; where they are; how they taper.
 - If a reference photo is attached, match it closely: outline, proportions, every visible feature.
@@ -528,16 +531,25 @@ Shapes:
 - box | cylinder (optional "taper": top/bottom radius ratio) | hexprism | cone | pyramid | sphere | dome | torus | capsule | plane
 - "lathe": anything round with a changing outline (domes, onion domes, minarets, spires, vases, towers, bottles, columns with capitals): "profile": [[radius 0-1, height 0-1], ...] from bottom (height 0) to top (height 1), radius as a fraction of size[0]/2. Use 6-20 points.
 - "extrude": a footprint pushed straight up (buildings with a non-rectangular plan, Y-shaped or L-shaped towers, star forts): "footprint": [[x, z], ...] in metres around the part's centre (counter-clockwise), height = size[1]; optional "taper".
+- "hull": THE shape for anything with flowing curves (car and truck bodies, cabins/greenhouses, planes, boats, animals, phones, bottles' bodies, characters' torsos). size = [length (x), height (y), width (z)]; "side": the outline seen from the side as [[x, y], ...] with x 0 = back to 1 = front and y 0 = bottom to 1 = top, traced point by point from the real thing (12-30 points, going round the outline: roofline, windscreen rake, bonnet, nose, bumper, underside); "plan": half-width along the length seen from above, [[x 0-1, width 0-1], ...]; "tumble": 0-0.8, how much narrower the top is (car cabins about 0.3-0.5); "squareness": 2 (round) to 8 (boxy), 4 for most cars.
 - "wedge": a gable roof or ramp (ridge along x). "arch": an arch, span size[0], rise size[1], thickness size[2]. "tube": a hollow cylinder (optional "wall" thickness in metres).
 Use 40 to 160 parts: enough that it is unmistakably the real thing. Break it into its real components (base/podium, each tier or setback, facades, columns, arches, windows bands, balconies, roof elements, spires, antennas; for vehicles body panels, wheels, windows, lights; for living things body segments).
-Everything stands on or above the ground and touches where it should. Colours: "real" is the true colour, used when the user asks for true colours.`;
+Derive every part's size and position from "dims", so the whole thing has the real proportions. Every detail sits ON the surface it belongs to (lights in the bumpers, mirrors on the doors, windows in the body): nothing floats or sticks out by mistake. Rotations are rarely needed; use them only when the real part is tilted.
+Everything stands on or above the ground and touches where it should. Colours: "real" is the true colour, used when the user asks for true colours.
+
+${VEHICLE_RULES}
+When the current hologram has "vehicle", change its figures to fix it (its body parts are made from them) and keep only the extra details in "parts".`;
 
 /** Make a hologram from a description, or change the current one. Returns { name, say, parts, facts }. */
+// models for hologram designs, strongest first (those the key can't use are skipped for a while)
+const DESIGN_MODELS = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-3.5-flash'];
+const skipModel = new Map();
+
 export async function designHologram({ request, current = null, selected = null, reference = null, views = null }) {
   if (!ready()) throw new LocalError(409, `My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`);
   const k = keys();
   const user = current
-    ? `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, color, real, profile, footprint, wall }) => ({ id, label, info, shape, size, pos, rot, taper, color, real, profile, footprint, wall })), facts: current.facts })}\n` +
+    ? `Current hologram (JSON):\n${JSON.stringify({ name: current.name, ...(current.vehicle ? { vehicle: current.vehicle } : {}), parts: current.parts.filter((q) => !String(q.id).startsWith('v-')).map(({ id, label, info, shape, size, pos, rot, taper, color, real, profile, footprint, wall, side, plan, tumble, squareness }) => ({ id, label, info, shape, size, pos, rot, taper, color, real, profile, footprint, wall, side, plan, tumble, squareness })), facts: current.facts })}\n` +
       (selected ? `The user is pointing at / has selected the part "${selected.id}" (${selected.label}). "this", "it" or "that part" means this part.\n` : '') +
       `Change it as asked and return the WHOLE updated hologram (keep ids of unchanged parts and their "real" colours, keep the name unless asked). Request: ${request}`
     : `Create a hologram of: ${request}` + (reference?.text ? `\n\nWhat is known about it (use these real figures):\n${reference.text.slice(0, 2500)}` : '');
@@ -550,22 +562,30 @@ export async function designHologram({ request, current = null, selected = null,
         `Compare them carefully, like an architect checking a scale model: overall proportions (height vs width), the silhouette and how it tapers, the number and placement of tiers, towers, columns, windows rows, arches, domes, spires; anything missing, extra, misplaced, the wrong size or the wrong colour.\n` +
         `Then return the WHOLE corrected hologram as JSON, in the same format: fix every difference, and add detail where the real thing has detail your model lacks (aim for 80-160 parts). Keep the ids of parts you keep. Put the most important fixes you made in "say" as one short spoken sentence.\n` +
         (reference?.text ? `What is known about it:\n${reference.text.slice(0, 2000)}\n` : '') +
-        `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, real, profile, footprint, wall }) => ({ id, label, info, shape, size, pos, rot, taper, real, profile, footprint, wall })), facts: current.facts })}` },
+        `Current hologram (JSON):\n${JSON.stringify({ name: current.name, ...(current.vehicle ? { vehicle: current.vehicle } : {}), parts: current.parts.filter((q) => !String(q.id).startsWith('v-')).map(({ id, label, info, shape, size, pos, rot, taper, real, profile, footprint, wall, side, plan, tumble, squareness }) => ({ id, label, info, shape, size, pos, rot, taper, real, profile, footprint, wall, side, plan, tumble, squareness })), facts: current.facts })}` },
       ...photos.map((url) => ({ type: 'image_url', image_url: { url } })),
       ...views.map((v) => ({ type: 'image_url', image_url: { url: v.url } })),
     ];
   }
   const body = (model, effort) => ({ model, reasoning_effort: effort, max_tokens: 32768, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: HOLO_RULES }, { role: 'user', content }] });
   // a careful design: the stronger Flash model, thinking it through; the lighter model if that one isn't available
-  // the stronger model, thinking hard; when Google says it's busy, wait and try again (accuracy matters more than speed here)
-  let g;
-  for (const wait of [0, 5000, 12000, 25000, 40000]) {
-    if (wait) await new Promise((ok) => setTimeout(ok, wait));
-    g = await gemini('/chat/completions', body(k.designModel || 'gemini-flash-latest', views ? 'medium' : 'high'), 330000, { hedge: false });
-    if (g.ok || ![0, 429, 500, 503].includes(g.status)) break;
+  // the strongest models the key can use, thinking hard. Busy (503) → wait and try again; out of allowance (429)
+  // or not offered (404) → the next model. Accuracy matters more than speed here.
+  const chain = [...new Set([k.designModel, ...DESIGN_MODELS].filter(Boolean))];
+  let g = { ok: false, status: 0, text: 'no model answered' };
+  for (const model of chain) {
+    if (skipModel.get(model) > Date.now()) continue;
+    for (const wait of [0, 6000, 15000, 30000]) {
+      if (wait) await new Promise((ok) => setTimeout(ok, wait));
+      g = await gemini('/chat/completions', body(model, views ? 'medium' : 'high'), 330000, { hedge: false });
+      if (g.ok || ![0, 500, 503].includes(g.status)) break;
+    }
+    if (g.ok) break;
+    if ([404, 429].includes(g.status)) skipModel.set(model, Date.now() + (g.status === 404 ? 7 * 86400000 : 3600000)); // remember for a while
+    if (g.status === 401 || g.status === 400) break;
   }
   if (!g.ok && views) throw new LocalError(g.status || 502, 'The check could not run just now.'); // a check that can't run keeps the design as it is
-  if (!g.ok && g.status !== 401) g = await gemini('/chat/completions', body(k.geminiModel, 'high'), 120000, { hedge: false }); // the lighter model, as a last resort
+  if (!g.ok && ![400, 401].includes(g.status)) g = await gemini('/chat/completions', body(k.geminiModel, 'high'), 120000, { hedge: false }); // the lighter model, as a last resort
   if (!g.ok) throw new LocalError(g.status || 502, `I couldn't design that hologram just now (${geminiWhy(g.text)}).`);
   const raw = g.json.choices?.[0]?.message?.content || '';
   let spec;
@@ -574,10 +594,17 @@ export async function designHologram({ request, current = null, selected = null,
   const pairs = (a, n, lo, hi) => (Array.isArray(a) ? a.filter((q) => Array.isArray(q) && q.length >= 2).slice(0, n).map((q) => [Math.max(lo, Math.min(hi, num(q[0], 0))), Math.max(lo, Math.min(hi, num(q[1], 0)))]) : undefined);
   spec.parts = (Array.isArray(spec.parts) ? spec.parts : []).slice(0, 180).map((p, i) => ({
     profile: pairs(p.profile, 32, 0, 2), footprint: pairs(p.footprint, 96, -2000, 2000), wall: p.wall != null ? Math.max(0.001, num(p.wall, 0.1)) : undefined,
+    side: pairs(p.side, 48, 0, 1), plan: pairs(p.plan, 24, 0, 1), tumble: p.tumble != null ? num(p.tumble, 0) : undefined, squareness: p.squareness != null ? num(p.squareness, 4) : undefined,
     id: String(p.id || 'part-' + i).slice(0, 40), label: String(p.label || p.id || 'Part').slice(0, 60), info: String(p.info || '').slice(0, 240),
     shape: String(p.shape || 'box').toLowerCase(), size: [0, 1, 2].map((j) => Math.max(0.01, num(p.size?.[j], 1))), pos: [0, 1, 2].map((j) => num(p.pos?.[j], 0)),
     rot: p.rot ? [0, 1, 2].map((j) => num(p.rot[j], 0)) : undefined, taper: p.taper != null ? num(p.taper, 1) : undefined, color: p.color,
     real: /^#[0-9a-f]{6}$/i.test(p.real || '') ? p.real : undefined }));
+  spec.parts = spec.parts.filter((q) => !q.id.startsWith('v-')); // generated vehicle parts are rebuilt below
+  const veh = spec.vehicle && typeof spec.vehicle === 'object' ? spec.vehicle : (current?.vehicle && !Array.isArray(spec.parts) ? current.vehicle : null);
+  if (veh) { // a car, SUV, van…: the body is built from its real figures
+    try { const v = vehicleParts(veh); spec.vehicle = JSON.parse(JSON.stringify(veh)); spec.parts = [...v.parts, ...spec.parts.slice(0, 60)]; spec.dims = { ...(spec.dims || {}), ...v.dims }; }
+    catch (e) { console.warn('vehicle', e); delete spec.vehicle; }
+  } else delete spec.vehicle;
   if (!spec.parts.length) throw new LocalError(502, 'The design came back empty. Please describe it again.');
   spec.name = String(spec.name || current?.name || 'My idea').slice(0, 40);
   spec.facts = (Array.isArray(spec.facts) ? spec.facts : []).slice(0, 6).map(String);

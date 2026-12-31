@@ -1,17 +1,18 @@
-// Holograms: 3D models made of thousands of glowing dots, in a warm yellow-orange, floating over a small projector.
+// Holograms: 3D models made of thousands of glowing dots, in silver, white and soft cyan, floating over a small projector.
 // A hologram is described by a "spec": a name and a list of simple parts (boxes, cylinders, cones, spheres, rings…), so
 // the same thing can be a landmark (Burj Khalifa is built in), anything the AI designs, an idea of yours, or a saved
 // project. Two special kinds: the Earth (a coloured globe with a red pin where you are) and a photo turned into dots
-// (a person, an animal, anything in a picture). "True colour" shows every part in its real colour instead of orange.
+// (a person, an animal, anything in a picture). "True colour" shows every part in its real colour instead of silver.
 // The console under it (console.js) and your hands (holostage.js) control it.
 import * as THREE from 'three';
 import { cutPerson } from './cutout.js';
 import { prefs } from './state.js';
 import { detectPose, bodyDots } from './body3d.js';
 import { roundRectPath, text } from './glass.js';
-import { landTexture, latLonToVec } from './globe.js';
+import { landTexture, latLonToVec, skyNow } from './globe.js';
+import { mapTexture, landDots, cloudTexture, geo } from './earth.js';
 
-export const WARM = '#ffb44d';
+export const WARM = '#cfeaf4'; // silver with a touch of cyan
 const WARM_RGB = new THREE.Color(WARM);
 // the real-world colour of a part when the AI gave only a colour name
 const REAL = { cyan: '#5fc4e0', blue: '#3c78d8', teal: '#2aa894', green: '#4f9a3c', gold: '#d6a93c', orange: '#e0782c', red: '#c63a30', pink: '#e07ab4',
@@ -23,25 +24,32 @@ const realOf = (p) => new THREE.Color(/^#[0-9a-f]{6}$/i.test(p.real || '') ? p.r
 const PT_VERT = /* glsl */ `
 attribute vec3 aCol;
 attribute vec2 aRand;
-uniform mat4 uHostInv;
-uniform float uTime, uReveal, uTrue, uBright, uDot, uPixel, uSel, uHover, uOpacity, uDots, uPhoto;
-uniform vec3 uWarm;
+attribute vec3 aDir, aFrom;
+uniform mat4 uHostInv, uHost;
+uniform float uTime, uReveal, uTrue, uBright, uDot, uPixel, uSel, uHover, uOpacity, uDots, uPhoto, uGather, uMorph, uSpread, uGrad, uAlpha;
+uniform vec3 uWarm, uWarm2;
 varying vec3 vCol;
 varying float vA;
 void main(){
   vec4 w = modelMatrix * vec4(position, 1.0);
   float h = (uHostInv * w).y;
+  // every dot flies into place: from a cloud around the model as it appears (or back out as it dissolves), or from
+  // where it was in the old shape when the model changes
+  float a = clamp(uGather * 1.7 - aRand.x * 0.7, 0.0, 1.0); a = a * a * (3.0 - 2.0 * a);
+  vec3 swirl = vec3(-aDir.z, 0.0, aDir.x) * sin((1.0 - a) * 3.0 + aRand.y * 6.28) * 0.35;
+  vec3 start = uMorph > 0.5 ? (uHost * vec4(aFrom, 1.0)).xyz : w.xyz + (aDir + swirl) * uSpread * (0.45 + aRand.y);
+  w.xyz = mix(start, w.xyz, a);
   vec4 mv = viewMatrix * w;
   gl_Position = projectionMatrix * mv;
-  float on = step(h, uReveal);
+  float on = uMorph > 0.5 ? 1.0 : mix(1.0, 0.0, step(a, 0.001)) * mix(0.25, 1.0, a) * (1.0 + (1.0 - a) * step(0.001, a) * 1.2);
   float band = smoothstep(0.045, 0.0, abs(uReveal - h)) * step(uReveal, 1.02);
   float tw = 0.72 + 0.28 * sin(uTime * (1.3 + aRand.x * 2.7) + aRand.y * 40.0);
   float lum = dot(aCol, vec3(0.3, 0.55, 0.15));
-  vec3 warm = uWarm * mix(0.78, 1.18, aRand.y) * mix(1.0, 0.3 + 1.1 * lum, uPhoto); // a photo keeps its light and shade
+  vec3 warm = mix(uWarm, uWarm2, uGrad * clamp(h, 0.0, 1.0)) * mix(0.78, 1.18, aRand.y) * mix(1.0, 0.3 + 1.1 * lum, uPhoto); // a photo keeps its light and shade
   vec3 c = mix(warm, aCol * 1.05, uTrue);
   c = mix(c, vec3(1.0, 0.95, 0.82), band * 0.85 + uSel * 0.45);
   vCol = c * uBright;
-  vA = on * tw * uOpacity * uDots * (0.85 + uHover * 0.5 + uSel * 0.5);
+  vA = on * tw * uOpacity * uAlpha * uDots * (0.85 + uHover * 0.5 + uSel * 0.5);
   gl_PointSize = uDot * (0.65 + aRand.x * 0.7) * (1.0 + band * 1.6 + uSel * 0.3) * uPixel / -mv.z;
 }`;
 const PT_FRAG = /* glsl */ `
@@ -61,14 +69,14 @@ void main(){
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 const LINE_FRAG = /* glsl */ `
-uniform vec3 uWarm, uReal;
-uniform float uTime, uReveal, uSel, uOpacity, uLines, uTrue, uBright;
+uniform vec3 uWarm, uWarm2, uReal;
+uniform float uTime, uReveal, uSel, uOpacity, uLines, uTrue, uBright, uGather, uGrad, uAlpha;
 varying float vH;
 void main(){
-  if (vH > uReveal) discard;
-  vec3 col = mix(uWarm, uReal, uTrue);
+  if (vH > uReveal || uGather < 0.6) discard;
+  vec3 col = mix(mix(uWarm, uWarm2, uGrad * clamp(vH, 0.0, 1.0)), uReal, uTrue);
   col = mix(col, vec3(1.0, 0.95, 0.8), uSel * 0.6);
-  gl_FragColor = vec4(col * uBright, (0.8 + 0.2 * sin(uTime * 3.0 + vH * 40.0)) * uOpacity * uLines);
+  gl_FragColor = vec4(col * uBright, (0.8 + 0.2 * sin(uTime * 3.0 + vH * 40.0)) * uOpacity * uLines * uAlpha * smoothstep(0.6, 1.0, uGather));
 }`;
 
 function geometryFor(part) {
@@ -117,8 +125,68 @@ function geometryFor(part) {
       const t = Math.min(sz, sx / 3), g = new THREE.TorusGeometry(Math.max(0.01, sx / 2 - t / 2), t / 2, 8, seg, Math.PI);
       g.scale(1, (sy - t / 2) / Math.max(0.01, sx / 2 - t / 2), 1); g.translate(0, -sy / 2, 0); return g;
     }
+    case 'hull': return hullGeometry(part, sx, sy, sz);
     default: return new THREE.BoxGeometry(sx, sy, sz);
   }
+}
+
+/**
+ * A smooth body from two drawings, like a sculptor's: "side" is the outline seen from the side (x along the length,
+ * 0 = back, 1 = front; y up, 0 = bottom, 1 = top), "plan" the half-width seen from above along the length
+ * ([[x, width 0-1], …]), "tumble" how much narrower the top is than the bottom (a car's roof, an animal's back).
+ * Cross-sections are rounded (superellipses), so cars, planes, boats, animals and products come out curved, not boxy.
+ */
+function hullGeometry(part, L, H, W) {
+  const side = (part.side || []).filter((q) => Array.isArray(q) && q.length >= 2).map(([x, y]) => [Math.min(1, Math.max(0, +x || 0)), Math.min(1, Math.max(0, +y || 0))]);
+  if (side.length < 3) return new THREE.CapsuleGeometry(Math.min(H, W) / 2, Math.max(0.001, L - Math.min(H, W)), 6, 24).rotateZ(Math.PI / 2);
+  const plan = (part.plan || []).filter((q) => Array.isArray(q) && q.length >= 2).map(([x, w]) => [+x || 0, Math.max(0.02, Math.min(1, +w || 0))]).sort((a, b) => a[0] - b[0]);
+  const halfW = (x) => {
+    if (plan.length < 2) return 1 - 0.25 * Math.pow(Math.abs(x - 0.5) * 2, 4); // a gentle taper at the ends
+    if (x <= plan[0][0]) return plan[0][1];
+    for (let i = 1; i < plan.length; i++) if (x <= plan[i][0]) { const [x0, w0] = plan[i - 1], [x1, w1] = plan[i]; return w0 + (w1 - w0) * (x - x0) / Math.max(1e-6, x1 - x0); }
+    return plan.at(-1)[1];
+  };
+  // where the side outline is at each point along the length: its lowest and highest y
+  const spanAt = (x) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < side.length; i++) {
+      const [ax, ay] = side[i], [bx, by] = side[(i + 1) % side.length];
+      if ((x >= Math.min(ax, bx)) && (x <= Math.max(ax, bx)) && ax !== bx) { const y = ay + (by - ay) * (x - ax) / (bx - ax); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      else if (ax === bx && Math.abs(ax - x) < 1e-6) { lo = Math.min(lo, ay, by); hi = Math.max(hi, ay, by); }
+    }
+    return hi > lo ? [lo, hi] : null;
+  };
+  const xs = side.map((q) => q[0]), x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const N = 64, M = 40, tumble = Math.min(0.85, Math.max(0, +part.tumble || 0)), e = 2 / Math.max(2, Math.min(8, +part.squareness || 4));
+  const rings = [];
+  for (let i = 0; i <= N; i++) {
+    const x = x0 + (x1 - x0) * (0.002 + 0.996 * i / N), sp = spanAt(x);
+    if (!sp) continue;
+    const [lo, hi] = sp, w = halfW(x), ring = [];
+    for (let j = 0; j < M; j++) {
+      const th = (j / M) * Math.PI * 2, c = Math.cos(th), s = Math.sin(th);
+      const yy = Math.sign(s) * Math.pow(Math.abs(s), e), zz = Math.sign(c) * Math.pow(Math.abs(c), e); // superellipse
+      const t = (yy + 1) / 2; // 0 bottom .. 1 top of this section
+      const y = lo + (hi - lo) * t, ww = w * (1 - tumble * Math.max(0, t - 0.45) / 0.55);
+      ring.push([(x - 0.5) * L, (y - 0.5) * H, zz * ww * W / 2]);
+    }
+    rings.push(ring);
+  }
+  if (rings.length < 2) return new THREE.BoxGeometry(L, H, W);
+  const pos = [], idx = [];
+  rings.forEach((r) => r.forEach((v) => pos.push(...v)));
+  for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < M; j++) {
+    const a = i * M + j, b = i * M + (j + 1) % M, c2 = (i + 1) * M + j, d = (i + 1) * M + (j + 1) % M;
+    idx.push(a, c2, b, b, c2, d);
+  }
+  for (const [ri, flip] of [[0, true], [rings.length - 1, false]]) { // close both ends
+    const c = rings[ri].reduce((s, v) => [s[0] + v[0] / M, s[1] + v[1] / M, s[2] + v[2] / M], [0, 0, 0]), ci = pos.length / 3;
+    pos.push(...c);
+    for (let j = 0; j < M; j++) { const a = ri * M + j, b = ri * M + (j + 1) % M; if (flip) idx.push(ci, a, b); else idx.push(ci, b, a); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
 }
 
 // ------------------------------------------------------------------ dots on surfaces and along edges
@@ -154,13 +222,22 @@ function sampleSegs(st, n, out, o) {
     for (let k = 0; k < 3; k++) out[(o + i) * 3 + k] = st.p[s * 6 + k] + f * (st.p[s * 6 + 3 + k] - st.p[s * 6 + k]);
   }
 }
+let morphFrom = null; // where the dots of the old shape were, while a hologram changes shape
 function pointGeometry(pos, cols) {
-  const n = pos.length / 3, rnd = new Float32Array(n * 2);
+  const n = pos.length / 3, rnd = new Float32Array(n * 2), dir = new Float32Array(n * 3);
   for (let i = 0; i < n * 2; i++) rnd[i] = Math.random();
+  for (let i = 0; i < n; i++) { // a random direction for each dot to fly in from
+    const u = Math.random() * 2 - 1, t = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+    dir[i * 3] = r * Math.cos(t); dir[i * 3 + 1] = Math.abs(u) * 0.6 + 0.2; dir[i * 3 + 2] = r * Math.sin(t);
+  }
+  const from = new Float32Array(n * 3);
+  if (morphFrom?.length) for (let i = 0; i < n; i++) { const j = ((Math.random() * morphFrom.length / 3) | 0) * 3; from[i * 3] = morphFrom[j]; from[i * 3 + 1] = morphFrom[j + 1]; from[i * 3 + 2] = morphFrom[j + 2]; }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aCol', new THREE.BufferAttribute(cols, 3));
   g.setAttribute('aRand', new THREE.BufferAttribute(rnd, 2));
+  g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
+  g.setAttribute('aFrom', new THREE.BufferAttribute(from, 3));
   return g;
 }
 const HIT_MAT = new THREE.MeshBasicMaterial({ visible: false }); // not drawn, but your pointer and fingers can touch it
@@ -255,10 +332,13 @@ export class Hologram {
     this.shared = {
       uTime: { value: 0 }, uReveal: { value: 0 }, uHostInv: { value: new THREE.Matrix4() }, uTrue: { value: 0 }, uBright: { value: 1 },
       uDot: { value: 0.0042 }, uPixel: { value: 1000 }, uWarm: { value: WARM_RGB.clone() }, uDots: { value: 1 }, uLines: { value: 0.3 }, uPhoto: { value: 0 },
+      uGather: { value: 0 }, uMorph: { value: 0 }, uSpread: { value: 0.25 }, uHost: { value: new THREE.Matrix4() },
+      uWarm2: { value: WARM_RGB.clone() }, uGrad: { value: 0 }, uAlpha: { value: 1 },
     };
+    this.gatherT = 1; // 1 = assembled, 0 = dissolved
     this.yaw = 0.6; this.yawShown = 0.6; this.tiltT = 0; this.size = 1; this.sizeShown = 0; this.explodeT = 0; this.explodeV = 0;
     this.autoSpin = true; this.selected = null; this.hovered = null; this.saved = false;
-    this.trueColor = prefs.holoColour ? 1 : 0; this.wire = 0; this.bright = 1; this.dot = 1; this.specsOn = false; this.editing = false;
+    this.trueColor = prefs.holoColour ? 1 : 0; this.density = prefs.lowDetail ? 0.5 : 1; this.wire = 0; this.bright = 1; this.dot = 1; this.specsOn = false; this.editing = false;
     this.buildProjector();
     this.label = this.makeLabel();
     this.turn.add(this.label);
@@ -271,6 +351,8 @@ export class Hologram {
   revealed() { return this.shared.uReveal.value > 0.2; }
 
   setSpec(spec, { instant = false } = {}) {
+    // changing shape: remember where the old dots were, so they move into the new shape
+    morphFrom = !instant && this.parts?.length && this.shared.uGather.value > 0.9 ? this.dotPositions(24000) : null;
     this.spec = spec;
     this.build = (this.build || 0) + 1;
     for (const g of this.parts || []) g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== HIT_MAT) { o.material.map?.dispose(); o.material.dispose(); } });
@@ -281,6 +363,9 @@ export class Hologram {
     else if (spec.kind === 'photo') this.buildPhoto(spec, this.build);
     else this.buildParts(spec);
     this.shared.uReveal.value = instant ? 1.05 : 0;
+    this.shared.uMorph.value = morphFrom ? 1 : 0;
+    this.shared.uGather.value = instant ? 1 : 0; this.gatherT = 1;
+    morphFrom = null;
     this.label.visible = false; this.label.userData.key = '';
     if (this.selected && !spec.parts?.some((p) => p.id === this.selected)) this.selected = null;
     if (this.selected) this.select(this.selected, true);
@@ -322,6 +407,41 @@ export class Hologram {
     });
   }
 
+  /** Up to n of the dots on show, in the hologram's own space (for changing shape). */
+  dotPositions(n) {
+    this.root.updateMatrixWorld(true);
+    const inv = this.root.matrixWorld.clone().invert(), m = new THREE.Matrix4(), v = new THREE.Vector3(), clouds = [];
+    this.model.traverse((o) => { if (o.isPoints && o.geometry.attributes.position) clouds.push(o); });
+    const total = clouds.reduce((s, o) => s + o.geometry.attributes.position.count, 0);
+    if (!total) return null;
+    const step = Math.max(1, total / n), out = [];
+    for (const o of clouds) {
+      m.multiplyMatrices(inv, o.matrixWorld);
+      const a = o.geometry.attributes.position;
+      for (let i = (Math.random() * step) | 0; i < a.count; i += step) { v.fromBufferAttribute(a, i | 0).applyMatrix4(m); out.push(v.x, v.y, v.z); }
+    }
+    return new Float32Array(out);
+  }
+
+  /** The hologram's colour: one colour, or two blended from bottom to top. Null goes back to silver. */
+  setColour(c1, c2 = null) {
+    this.colour = c1 ? [c1, c2] : null;
+    this.shared.uWarm.value.set(c1 || WARM); this.shared.uWarm2.value.set(c2 || c1 || WARM); this.shared.uGrad.value = c2 ? 1 : 0;
+    this.motes?.material.color.set(c1 || WARM); this.rings?.forEach((r) => r.material.color?.set(c1 || WARM));
+    if (this.globe?.tint) this.globe.tint(c1, c2);
+  }
+  /** How many dots are drawn (0.25–1): fewer dots, less work for the headset. */
+  setDensity(f) {
+    this.density = Math.max(0.2, Math.min(1, f));
+    this.model.traverse((o) => { if (o.isPoints) { const n = o.geometry.attributes.position.count; o.geometry.setDrawRange(0, Math.max(1, Math.floor(n * this.density))); } });
+  }
+  dotCount() { let n = 0; this.model.traverse((o) => { if (o.isPoints) n += Math.min(o.geometry.attributes.position.count, o.geometry.drawRange.count); }); return n; }
+  setAlpha(a) { this.shared.uAlpha.value = Math.max(0.15, Math.min(1, a)); }
+
+  /** Dissolve into particles, then call done. */
+  dissolve(done) { this.gatherT = 0; this.shared.uMorph.value = 0; this.onGone = done; }
+  get leaving() { return this.gatherT === 0; }
+
   /** Fit the model: the biggest side is 1 unit, standing on the projector, centred. */
   normalise() {
     this.model.scale.setScalar(1); this.model.position.set(0, 0, 0);
@@ -342,20 +462,48 @@ export class Hologram {
 
   /** The Earth in its colours, with a red pin and a pulsing ring where you are. */
   buildGlobe(spec) {
-    const R = 0.45;
-    const grp = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.97 });
-    const build = this.build;
-    landTexture(false).then((t) => { if (build === this.build) { mat.map = t; mat.needsUpdate = true; } else t.dispose(); });
-    const earth = new THREE.Mesh(new THREE.SphereGeometry(R, 72, 48), mat);
-    earth.userData.part = spec.parts[0];
+    const R = 0.45, build = this.build;
+    const grp = new THREE.Group(), live = (t) => { if (build !== this.build) { t?.dispose(); return false; } return !!t; };
+    // the surface: the holographic map (borders, names, grid) or the real colours, with day and night where they really are
+    const mat = new THREE.ShaderMaterial({ transparent: true, toneMapped: false,
+      uniforms: { uMap: { value: null }, uReal: { value: null }, uTrue: this.shared.uTrue, uSun: { value: new THREE.Vector3(1, 0, 0) }, uTint: { value: new THREE.Color(1, 1, 1) },
+        uTint2: { value: new THREE.Color(1, 1, 1) }, uGrad: { value: 0 }, uFade: { value: 0 }, uBright: this.shared.uBright, uAlpha: this.shared.uAlpha },
+      vertexShader: 'varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D uMap, uReal; uniform float uTrue, uGrad, uFade, uBright, uAlpha; uniform vec3 uSun, uTint, uTint2; varying vec2 vUv; varying vec3 vN;
+        void main(){
+          vec3 holo = texture2D(uMap, vUv).rgb * mix(uTint, uTint2, uGrad * vUv.y) * 1.15;
+          vec3 real = texture2D(uReal, vUv).rgb;
+          vec3 c = mix(holo, real, uTrue);
+          float d = dot(vN, uSun), lit = smoothstep(-0.1, 0.18, d);
+          c *= mix(0.55, 1.0, lit);                                               // the night side
+          c += vec3(0.35, 0.75, 0.95) * smoothstep(0.14, 0.0, abs(d)) * 0.22;     // the line between day and night
+          gl_FragColor = vec4(c * uBright, uFade * uAlpha);
+        }` });
+    mapTexture({ W: 4096 }).then((t) => { if (live(t)) { mat.uniforms.uMap.value = t; this.globe.mapReady = true; } }).catch((e) => console.warn('earth map', e));
+    landTexture(false).then((t) => { if (live(t)) mat.uniforms.uReal.value = t; });
+    const earth = new THREE.Mesh(new THREE.SphereGeometry(R, 128, 64), mat);
+    earth.userData.part = spec.parts[0]; earth.userData.earth = true; earth.visible = false;
     grp.add(earth); this.hits.push(earth);
-    // atmosphere: a soft blue rim
-    const rim = new THREE.Mesh(new THREE.SphereGeometry(R * 1.04, 64, 32), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
+    // today's clouds from the satellites, a little above the ground
+    const cloudMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+    const clouds = new THREE.Mesh(new THREE.SphereGeometry(R * 1.012, 96, 48), cloudMat); clouds.visible = false;
+    grp.add(clouds);
+    cloudTexture().then((t) => { if (live(t)) { cloudMat.map = t; cloudMat.needsUpdate = true; clouds.visible = true; this.cloudDate = t.userData.date; } });
+    // the land as dots: they gather into the continents, then the map fades in under them
+    landDots(20000).then((ll) => {
+      if (build !== this.build) return;
+      const n = ll.length / 2, pos = new Float32Array(n * 3), col = new Float32Array(n * 3).fill(1);
+      for (let i = 0; i < n; i++) { const v = latLonToVec(ll[i * 2], ll[i * 2 + 1], R * 1.006); pos.set([v.x, v.y, v.z], i * 3); }
+      const { pts } = this.partMaterials(spec.parts[0], new THREE.Color(1, 1, 1));
+      const dots = new THREE.Points(pointGeometry(pos, col), pts); dots.frustumCulled = false;
+      grp.add(dots); this.globe.dots = dots;
+    }).catch((e) => console.warn('earth dots', e));
+    // atmosphere: a soft cyan rim
+    const rimMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide, uniforms: { uFade: { value: 0 } },
       vertexShader: 'varying vec3 vN, vV; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix)*normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: 'varying vec3 vN, vV; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.0); gl_FragColor = vec4(0.45, 0.75, 1.0, f * 0.7); }' }));
-    grp.add(rim);
-    // the pin
+      fragmentShader: 'uniform float uFade; varying vec3 vN, vV; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.0); gl_FragColor = vec4(0.5, 0.82, 1.0, f * 0.7 * uFade); }' });
+    grp.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.05, 64, 32), rimMat));
+    // the pin where you are
     const pin = new THREE.Group();
     const red = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.02, 20, 14), red); head.position.y = 0.07;
@@ -367,12 +515,53 @@ export class Hologram {
     const pinHit = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), HIT_MAT); pinHit.position.y = 0.05; pinHit.userData.part = spec.parts[1];
     pin.add(head, stem, ring, glow, pinHit); this.hits.unshift(pinHit);
     grp.add(pin);
-    this.globe = { grp, earth, pin, ring, R };
+    // a chosen place: its country's outline and a marker
+    const focus = new THREE.Group(); grp.add(focus);
+    this.globe = { grp, earth, pin, ring, R, mat, rimMat, cloudMat, clouds, focus };
     this.tilt.position.y = 0.05 + R; // the Earth tips about its own centre
     this.model.add(grp); this.parts.push(grp);
     grp.userData = { part: spec.parts[0], home: new THREE.Vector3(), out: new THREE.Vector3() };
     this.model.scale.setScalar(1); this.model.position.set(0, 0, 0);
+    this.globe.tint = (c1, c2) => { mat.uniforms.uTint.value.set(c1 || '#ffffff'); mat.uniforms.uTint2.value.set(c2 || c1 || '#ffffff'); mat.uniforms.uGrad.value = c2 ? 1 : 0; };
     this.setLocation(spec.loc);
+    geo().catch(() => {});
+  }
+  /** Where on the Earth a point in the room is (from your hand or pointer). */
+  latLonAt(point) {
+    const g = this.globe; if (!g) return null;
+    const v = g.grp.worldToLocal(point.clone()).normalize();
+    const lat = Math.asin(Math.max(-1, Math.min(1, v.y))) * 180 / Math.PI;
+    let lon = Math.atan2(v.z, -v.x) * 180 / Math.PI - 180; if (lon < -180) lon += 360;
+    return { lat, lon };
+  }
+  /** Turn the Earth to a place and come closer: size 1 = the whole Earth, up to 2.4. */
+  focusOn(lat, lon, size = 1.6) {
+    const th = ((lon + 180) * Math.PI) / 180;
+    this.autoSpin = false; this.yaw = Math.PI / 2 - th; this.tiltT = (lat * Math.PI) / 180;
+    this.size = Math.max(0.4, Math.min(2.4, size));
+  }
+  /** Outline a country and mark a city on the Earth (either can be null). */
+  showPlace(country, city) {
+    const g = this.globe; if (!g) return;
+    g.focus.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); g.focus.clear();
+    if (country) {
+      const pts = [];
+      for (const r of country.r) for (let i = 2; i < r.length; i += 2) {
+        if (Math.abs(r[i] - r[i - 2]) > 180) continue;
+        const a = latLonToVec(r[i - 1], r[i - 2], g.R * 1.004), b = latLonToVec(r[i + 1], r[i], g.R * 1.004);
+        pts.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      }
+      const geo3 = new THREE.BufferGeometry(); geo3.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      g.focus.add(new THREE.LineSegments(geo3, new THREE.LineBasicMaterial({ color: 0x7fe6ff, transparent: true, opacity: 0.95, toneMapped: false })));
+    }
+    if (city) {
+      const p = latLonToVec(city.lat, city.lon, g.R * 1.003), up = p.clone().normalize();
+      const mk = new THREE.Group(); mk.position.copy(p); mk.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+      const ringM = new THREE.Mesh(new THREE.RingGeometry(0.006, 0.0095, 40), new THREE.MeshBasicMaterial({ color: 0x9ff0ff, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+      ringM.rotation.x = -Math.PI / 2;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.0012, 0.0012, 0.06, 6), new THREE.MeshBasicMaterial({ color: 0x9ff0ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+      beam.position.y = 0.03; mk.add(ringM, beam); g.focus.add(mk);
+    }
   }
   setLocation(loc) {
     if (!this.globe) return;
@@ -570,10 +759,10 @@ export class Hologram {
     if (L.userData.key !== key) {
       L.userData.key = key;
       const c = L.userData.cv.getContext('2d'); c.clearRect(0, 0, 768, 256);
-      roundRectPath(c, 8, 8, 752, 160, 40); c.fillStyle = 'rgba(30,18,6,0.78)'; c.fill();
-      c.strokeStyle = 'rgba(255,196,110,0.95)'; c.lineWidth = 4; c.stroke();
-      text(c, part.label || part.id, 44, 78, { size: 44, weight: 600, color: '#ffe3b3', maxWidth: 680 });
-      text(c, part.info ? part.info.slice(0, 60) + (part.info.length > 60 ? '…' : '') : 'Ask me about it', 44, 132, { size: 28, color: '#f4dcc0', maxWidth: 690 });
+      roundRectPath(c, 8, 8, 752, 160, 40); c.fillStyle = 'rgba(8,18,26,0.8)'; c.fill();
+      c.strokeStyle = 'rgba(160,225,245,0.95)'; c.lineWidth = 4; c.stroke();
+      text(c, part.label || part.id, 44, 78, { size: 44, weight: 600, color: '#eef8fc', maxWidth: 680 });
+      text(c, part.info ? part.info.slice(0, 60) + (part.info.length > 60 ? '…' : '') : 'Ask me about it', 44, 132, { size: 28, color: '#cfe6ef', maxWidth: 690 });
       L.userData.tex.needsUpdate = true;
     }
     L.visible = true;
@@ -593,8 +782,8 @@ export class Hologram {
     roundRectPath(c, 6, 6, 628, 708, 44);
     const g = c.createLinearGradient(0, 0, 0, 720); g.addColorStop(0, 'rgba(48,32,14,0.74)'); g.addColorStop(1, 'rgba(24,16,8,0.62)');
     c.fillStyle = g; c.fill(); c.strokeStyle = 'rgba(255,196,110,0.85)'; c.lineWidth = 3; c.stroke();
-    text(c, 'SPECS', 48, 70, { size: 24, weight: 700, color: '#ffc46e', spacing: 5 });
-    text(c, this.spec.name, 48, 122, { size: 38, weight: 600, color: '#fff1dc', maxWidth: 550 });
+    text(c, 'SPECS', 48, 70, { size: 24, weight: 700, color: '#9fe0f2', spacing: 5 });
+    text(c, this.spec.name, 48, 122, { size: 38, weight: 600, color: '#f2f7fa', maxWidth: 550 });
     c.strokeStyle = 'rgba(255,196,110,0.35)'; c.lineWidth = 2; c.beginPath(); c.moveTo(48, 150); c.lineTo(592, 150); c.stroke();
     const facts = (this.spec.facts || []).slice(0, 7);
     let y = 200;
@@ -602,7 +791,7 @@ export class Hologram {
     for (const f of facts) {
       const [k, ...rest] = String(f).split(/:\s+/);
       if (rest.length && k.length < 26) {
-        text(c, k.toUpperCase(), 48, y, { size: 18, weight: 700, color: '#ffb44d', spacing: 1.5 });
+        text(c, k.toUpperCase(), 48, y, { size: 18, weight: 700, color: '#9fe0f2', spacing: 1.5 });
         y = wrap(c, rest.join(': '), 48, y + 32, 550, 26, '#fff1dc') + 24;
       } else y = wrap(c, '• ' + f, 48, y, 550, 25, '#fff1dc') + 22;
       if (y > 680) break;
@@ -631,6 +820,7 @@ export class Hologram {
   hitTest(raycaster) {
     if (!this.revealed() && this.kind !== 'globe') return null;
     const hit = raycaster.intersectObjects(this.hits, false)[0];
+    if (hit?.object.userData.earth) this.lastHit = this.latLonAt(hit.point); // which country your hand is on
     return hit ? { holo: this, part: hit.object.userData.part, point: hit.point, distance: hit.distance } : null;
   }
 
@@ -638,6 +828,20 @@ export class Hologram {
     const S = this.shared, ease = (r) => 1 - Math.exp(-dt * r);
     S.uTime.value = time; if (pixel) S.uPixel.value = pixel;
     if (S.uReveal.value < 1.05) S.uReveal.value = Math.min(1.05, S.uReveal.value + dt * 0.55);
+    if (this.density < 1 && time - (this.densityAt || 0) > 2) { this.densityAt = time; this.setDensity(this.density); } // dots that arrive later (photos, the Earth)
+    // particles gather (about 2 s) or dissolve (about 1 s)
+    const g = S.uGather.value;
+    if (this.gatherT > g) S.uGather.value = Math.min(1, g + dt * (S.uMorph.value ? 0.75 : 0.55));
+    else if (this.gatherT < g) { S.uGather.value = Math.max(0, g - dt * 1.1); if (!S.uGather.value && this.onGone) { const f = this.onGone; this.onGone = null; f(); } }
+    this.root.updateMatrixWorld(); S.uHost.value.copy(this.root.matrixWorld);
+    if (this.globe) { // the map, clouds and air fade in once the dots have gathered; the sun is where it really is
+      const g = this.globe, f = Math.max(0, Math.min(1, (S.uGather.value - 0.55) / 0.45));
+      g.mat.uniforms.uFade.value = f * 0.97; g.rimMat.uniforms.uFade.value = f; g.cloudMat.opacity = f * 0.42;
+      g.earth.visible = !!g.mat.uniforms.uMap.value && f > 0;
+      if (g.dots) g.dots.material.uniforms.uOpacity.value = 1 - 0.75 * f; // the dots step back once the map is in
+      if (!g.sunAt || time - g.sunAt > 20) { g.sunAt = time; const sun = skyNow().sun; if (sun) g.mat.uniforms.uSun.value.copy(latLonToVec(sun.lat, sun.lon, 1)); }
+    }
+    S.uSpread.value = 0.35 / Math.max(0.2, this.height * this.sizeShown) * this.height; // the cloud is about a third of a metre around a desk-size model
     S.uTrue.value += (this.trueColor - S.uTrue.value) * ease(5);
     S.uDots.value += (1 - 0.88 * this.wire - S.uDots.value) * ease(6);
     S.uLines.value += (0.3 + 0.7 * this.wire - S.uLines.value) * ease(6);
@@ -651,6 +855,8 @@ export class Hologram {
     this.tilt.rotation.x += (this.tiltT - this.tilt.rotation.x) * ease(4);
     this.sizeShown += (this.size - this.sizeShown) * ease(6);
     this.turn.scale.setScalar(this.height * this.sizeShown);
+    // the Earth grows about its own centre, so the place you zoomed to stays in front of you
+    this.turn.position.y = this.globe ? -(0.05 + this.globe.R) * this.height * (this.sizeShown - 1) : 0;
     if (this.lifeSize) { const w = Math.min(this.height, 0.9) * 0.9; this.projector.scale.set(w, w, w); } // standing on the floor: just the rings at their feet
     else this.projector.scale.set(this.height * Math.max(0.6, this.sizeShown) * 0.9, this.height, this.height * Math.max(0.6, this.sizeShown) * 0.9);
     this.cone.visible = this.motes.visible = !this.lifeSize;
@@ -668,7 +874,7 @@ export class Hologram {
     S.uHostInv.value.copy(this.turn.matrixWorld).invert();
     // the name of the part you're pointing at or picked
     const part = this.selectedPart() || (this.hovered && (this.spec.parts || []).find((p) => p.id === this.hovered));
-    const grp = part && (part.id === 'you' && this.globe ? this.globe.pin : this.groupOf(part.id));
+    const grp = part && (part.id === 'you' && this.globe ? this.globe.pin : part.id === 'place' && this.globe ? (this.globe.focus.children.at(-1) || this.globe.focus) : this.groupOf(part.id));
     if (grp) {
       _box.setFromObject(grp); _box.getCenter(_c); this.turn.worldToLocal(_c);
       this.label.position.set(_c.x + 0.32, Math.min(1.1, _c.y + 0.05), _c.z);

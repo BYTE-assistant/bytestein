@@ -26,6 +26,7 @@ import * as music from './music.js';
 import * as calendar from './calendar.js';
 import * as calls from './calls.js';
 import { PhotoSphere, findViews } from './travel.js';
+import { CamWall, findCams } from './cameras.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -66,7 +67,7 @@ async function ensurePaired() {
 /** Headset-only mode: the keys form (2D view, where the Quest keyboard works). Resolves when saved or skipped. */
 function askKeys() {
   const k = localKeys();
-  $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice;
+  $('kGemini').value = k.gemini; $('kFish').value = k.fish; $('kVoice').value = k.voice; $('kWindy').value = k.windy || '';
   $('keysError').textContent = '';
   $('keysSetup').hidden = false;
   return new Promise((resolve) => {
@@ -78,7 +79,7 @@ function askKeys() {
       const gemini = $('kGemini').value.trim();
       if (!gemini) { $('keysError').textContent = 'Add your Gemini key (the brain).'; return; }
       if (gemini && !/^(AIza|AQ\.)/.test(gemini)) { $('keysError').textContent = 'A Gemini key starts with AIza or AQ.'; return; }
-      saveKeys({ gemini, fish, voice });
+      saveKeys({ gemini, fish, voice, windy: $('kWindy').value.trim() });
       if (state.caps) set({ caps: await get('/api/capabilities') });
       done();
     };
@@ -120,7 +121,7 @@ function applySpawn() {
   headset.visible = all && !state.sleep && !state.travel;
 }
 let travelSphere;
-let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn;
+let renderer, scene, camera, dash, sphere, globe, headset, panels, windows, voice, assistant, bgDark, bgLight, micWave, holo, consoleBar, muteBtn, camWall;
 let designCache = null, holoWasOpen = false;
 const raycaster = new THREE.Raycaster();
 const clock = new THREE.Timer();
@@ -284,6 +285,7 @@ function start() {
     onAction: (a, h) => assistant.holoAction(a, h),
     pulse: (id) => { const c = controllers.find((x) => x.uuid === id); if (c) pulse(c, 0.5, 40); },
   });
+  camWall = new CamWall(dash); // public city cameras round the Earth
   // the console and the mute button
   const youAre = () => { const L = state.location; return L && !L.error && L.lat != null ? { lat: L.lat, lon: L.lon, label: [L.address?.place, L.address?.street, L.label].filter(Boolean).join(', ') || L.label || '' } : null; };
   const designList = () => {
@@ -360,7 +362,11 @@ function start() {
     setLifeSize: (h, m) => holo.setLifeSize(h, m),
       you: () => youAre(),
       console: consoleBar,
+      setActive: (h) => holo.setActive(h),
+      closedSpecs: () => holo.closed || [],
     },
+    cams: { find: (o) => findCams(o), wall: camWall },
+    quality: (low) => { renderer.xr.setFoveation(low ? 1 : 0.5); },
   } });
   calls.init(); // phone call reminders: keep GitHub up to date with your plans
   { const pend = sessionStorage.getItem('bytestein.calls.pending'); // from a setup link
@@ -373,7 +379,7 @@ function start() {
   applyTheme();
   setupInput();
   // test hook for automated checks (only with ?debug in the address)
-  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
+  if (/[?&]debug\b/.test(location.search)) window.__bytestein = { holo, camWall, projects, consoleBar, muteBtn, spawn, spawnPanels, THREE, panels, windows, dash, camera, headset, sphere, globe, controllers, get assistant() { return assistant; }, voice, music, layout, applyTheme, followHead, poke, grabStart, grabEnd, placeGlobe, renderer, set, state, prefs };
   setupXR();
   if (voiceLock.active()) voiceLock.preload(); // the voice lock's model loads in the background
   initBattery();
@@ -778,6 +784,8 @@ function hitTest(ray) {
     if (r) return { panel: p, region: r.region, local: r.local, uv: h.uv, point: h.point, distance: h.distance };
   }
   const hh = holo.hitTest(raycaster);
+  const ch = camWall.hitTest(raycaster);
+  if (ch && (!hh || ch.distance < hh.distance)) return ch;
   if (hh) return hh;
   const sh = raycaster.intersectObject(sphere.hitSphere, false)[0];
   if (sh) return { sphere: true, point: sh.point, distance: sh.distance };
@@ -826,6 +834,7 @@ function activate(hit) {
   ensureAudio();
   if (!hit) return;
   if (hit.sphere) { assistant.tap(); return; }
+  if (hit.cam) { assistant.camTap(hit.cam); return; }
   if (hit.region?.onClick) { hit.region.onClick(); hit.panel.dirty = true; }
 }
 
@@ -1188,6 +1197,7 @@ function frame(t, xrFrame) {
 
   if (inXR && prefs.followMe && !needsRecenter) followHead(dt, controllers.some((c) => c.userData.pinched || c.userData.touching) || holo.grabbing(), controllers.some((c) => c.userData.grab || c.userData.touching || c.userData.holoGrab || c.userData.drag));
   holo.update(dt, time, sphere.uniforms.uPixel.value);
+  camWall.update(dt, camera);
   if (holo.open && !holoWasOpen) consoleBar.show(true); // a hologram brings its controls with it
   holoWasOpen = holo.open;
   consoleBar.update(dt);
@@ -1248,7 +1258,10 @@ function frame(t, xrFrame) {
     set({ sys: { fps: sysFrames / sysTime, target: xs?.frameRate || (state.xr.active ? 72 : 60),
       memMB: mem ? mem.usedJSHeapSize / 1048576 : null, memLimitMB: mem ? mem.jsHeapSizeLimit / 1048576 : null,
       net: conn ? [conn.effectiveType?.toUpperCase(), conn.downlink ? `~${conn.downlink} Mbps` : ''].filter(Boolean).join(' · ') : '',
-      upMin: Math.floor((Date.now() - startedAt) / 60000) } });
+      upMin: Math.floor((Date.now() - startedAt) / 60000),
+      // what's drawing: each hologram's dots, the camera screens, and the renderer's own count of draw calls
+      holos: holo.items.map((h) => ({ name: h.spec.name, dots: h.dotCount() })), cams: camWall.screens.length, calls: renderer.info.render.calls } });
+    assistant.perfCheck?.(state.sys);
     sysFrames = 0; sysTime = 0;
     panels.screen.dirty = true;
   }

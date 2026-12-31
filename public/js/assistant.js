@@ -1,5 +1,6 @@
 // Conversation orchestration: wake word, Good Morning / Goodnight, confirmations, AI turns and UI actions.
 import { state, set, prefs, savePrefs } from './state.js';
+import { geo, findPlace, countryAt, countryName, placeInfo, WEATHER } from './earth.js';
 import { post, get } from './api.js';
 import { deviceContext, captureFrame } from './device.js';
 import { openCommand, findApp } from './apps.js';
@@ -90,6 +91,9 @@ export class Assistant {
     }
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
     if (await this.panelsCommand(command)) return; // "spawn the panels" / "hide the panels"
+    if (await this.perfCommand(command)) return; // "how is the system doing", "lower the detail", "bring back what I closed"
+    if (await this.cameraCommand(command)) return; // "show me cameras in Tokyo", "close the cameras"
+    if (await this.placeCommand(command)) return; // "show me Japan", "zoom into Tokyo": the Earth turns to it
     if (await this.holoCommand?.(command)) return; // holograms and ideas
     if (await this.mediaCommand(command)) return; // "who is…", "show me pictures of…": pictures, and the answer
     if (await this.slidesCommand(command)) return; // editing a presentation: "next slide", "add a point …"
@@ -224,6 +228,7 @@ export class Assistant {
   goHome() {
     this.idea && (clearTimeout(this.idea.timer), this.idea = null);
     this.ui.holo?.closeAll?.();
+    this.ui.cams?.wall.closeAll();
     this.ui.spawnPanels(false);
     this.ui.closeWindow?.();
     if (state.travel) this.ui.travel('home');
@@ -273,13 +278,14 @@ export class Assistant {
     }
     if (/^(?:show|give|bring up|open|get|display|project)(?: me)?(?: the| a)? (?:holographic )?(?:globe|earth|world|planet(?: earth)?)(?: hologram)?$|^(?:the )?globe$|^where am i on the (?:globe|earth|map of the world)$/.test(c)) { this.caption(command, 'user'); await this.showGlobe(); return true; }
     if (/^(?:3d spawn|spawn (?:a |something|an? (?:new )?(?:hologram|design|model))|build (?:me )?something|new design)$/.test(c)) { this.caption(command, 'user'); await this.spawn3D(); return true; }
+    if (await this.colourCommand(c, command)) return true;
     // the saved option: every hologram in colour (or orange) from now on
     const always = /\b(?:always|from now on|by default|every (?:hologram|time)|all (?:the )?holograms?)\b/.test(c);
     if (always && /\bcolou?r|\borange\b/.test(c)) {
       this.caption(command, 'user');
       const on = !/\b(?:orange|hologram colou?rs?|no colou?r|without colou?r|stop)\b/.test(c);
       savePrefs({ holoColour: on }); this.ui.holo.all?.().forEach((x) => { if (x.kind !== 'globe') x.trueColor = on ? 1 : 0; });
-      await say(on ? `Done, ${this.title}. Holograms will appear in their true colours from now on.` : `Done, ${this.title}. Holograms will glow orange again from now on.`);
+      await say(on ? `Done, ${this.title}. Holograms will appear in their true colours from now on.` : `Done, ${this.title}. Holograms will glow silver again from now on.`);
       return true;
     }
     const h = H.active();
@@ -297,7 +303,14 @@ export class Assistant {
     // a person: life size, standing in front of you; turn them around
     if (/\b(?:life[- ]?size(?:d)?|real (?:life )?size|full size|actual size|true size|bring (?:him|her|them|it) to life|in real life)\b/.test(c) && !/\b(?:normal|small|back)\b/.test(c)) {
       this.caption(command, 'user');
-      if (h.kind !== 'photo') { await say(`Life size works for people, ${this.title}; that one would be far too big for the room.`); return true; }
+      const d = h.spec.dims || {}, longest = Math.max(+d.length || 0, +d.width || 0, +d.height || 0, +d.depth || 0);
+      if (h.kind !== 'photo' && h.kind !== 'globe' && longest) { // a thing at its real size (the model's longest side is its real longest side)
+        if (longest > 30) { await say(`That one would be far too big for the room, ${this.title}.`); return true; }
+        h.whole = 1; H.setLifeSize(h, longest); h.specsOn = false;
+        await say(`Here it is at its real size, ${this.title}: ${d.length ? (+d.length).toFixed(2) + ' metres long and ' : ''}${(+d.height || longest).toFixed(2)} metres tall. Walk around it, or say “normal size” to put it back.`);
+        return true;
+      }
+      if (h.kind !== 'photo') { await say(`Life size works for people and objects, ${this.title}; that one would be far too big for the room.`); return true; }
       const m = this.realHeight(h);
       if (h.snapshot && !h.wholeChecked) { // the picture stops before their feet: how much of them is in it?
         h.wholeChecked = true; this.status('MEASURING');
@@ -366,6 +379,216 @@ export class Assistant {
     return false;
   }
 
+  /** "Show me Japan", "zoom into Tokyo", "where is Lebanon": the Earth turns to it, outlines it and says what it's like there now. */
+  async placeCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
+    const H = this.ui.holo, globeUp = H.all?.().find((x) => x.kind === 'globe');
+    if (globeUp && /^(?:zoom out|show (?:me )?the whole (?:earth|world|globe)|whole (?:earth|world)|reset the (?:globe|earth))$/.test(c)) {
+      this.caption(command, 'user'); globeUp.size = 1; globeUp.autoSpin = true; globeUp.tiltT = 0; globeUp.showPlace(null, null); globeUp.selected = null;
+      this.placeFocus = null; await this.voice.speak(`The whole Earth, ${this.title}.`); return true;
+    }
+    const m = c.match(/^(?:show me|zoom (?:in )?(?:into|to|on)|zoom in on|find|where(?:'s| is)|select|highlight|point (?:to|at)|go to)\s+(?:the country of |the city of |the )?(.+?)(?:\s+on the (?:globe|earth|map|world))?$/);
+    if (!m || /^(?:pictures?|photos?|images?|my |me |a |an |how |what |the weather|weather|cameras?|live)/.test(m[1])) return false;
+    await geo().catch(() => null);
+    const place = findPlace(m[1]);
+    if (!place) return false;
+    if (/^go to /.test(c) && !globeUp) return false; // "go to Paris" without the Earth up is a trip (360°)
+    this.caption(command, 'user');
+    let h = globeUp;
+    if (!h) { h = H.show(H.earth()); h.spec.loc = H.you?.() || null; if (h.spec.loc) h.setLocation(h.spec.loc); }
+    H.setActive?.(h);
+    await this.focusPlace(h, place);
+    return true;
+  }
+
+  async focusPlace(h, place, speak = true) {
+    const k = place.k, city = place.type === 'city' ? { name: place.city[0], cc: place.city[1], lon: place.city[2], lat: place.city[3] } : null;
+    const lat = city ? city.lat : k.c[1], lon = city ? city.lon : k.c[0];
+    const ext = k ? Math.max(k.b[2] - k.b[0], (k.b[3] - k.b[1]) * 1.3) : 20;
+    h.focusOn(lat, lon, city ? 2.4 : Math.max(1.15, Math.min(2.4, 2.75 - Math.log2(Math.max(1, ext)) * 0.32)));
+    h.showPlace(k, city);
+    const name = city ? city.name : k.n, where = city ? `${city.name}, ${countryName(city.cc)}` : k.n;
+    const part = { id: 'place', label: where, info: `${Math.abs(lat).toFixed(2)}°${lat < 0 ? 'S' : 'N'}, ${Math.abs(lon).toFixed(2)}°${lon < 0 ? 'W' : 'E'}` };
+    h.spec.parts = [...h.spec.parts.filter((p) => p.id !== 'place'), part]; h.selected = 'place'; h.label.userData.key = '';
+    this.placeFocus = { h, lat, lon, name, city, k, cc: city?.cc || k?.cc };
+    this.caption(where);
+    const capCity = !city && k?.capital ? (await geo()).cities.find((x) => x[0] === k.capital && x[5]) : null; // the weather where people live
+    let info = null; try { info = await placeInfo(capCity ? capCity[3] : lat, capCity ? capCity[2] : lon); } catch (e) { console.warn('place info', e); }
+    const capital = !city && k?.capital ? k.capital : null, wx = info ? (WEATHER[info.code] || '').toLowerCase() : '';
+    if (info) { part.info = `${info.time} local · ${Math.round(info.temp)}°C · ${WEATHER[info.code] || ''}${capital ? ' · capital ' + capital : ''}`; h.label.userData.key = ''; }
+    const line = `${name}${capital ? `, capital ${capital}` : ''}. ` + (info ? `It's ${info.time}${capCity ? ' in ' + k.capital : ' there'}, ${Math.round(info.temp)} degrees${wx ? ' and ' + wx : ''}.` : '')
+      + (city && localKeys().windy ? ' Bringing up its public cameras.' : '');
+    this.caption(line);
+    const cams = city && localKeys().windy ? this.showCams({ lat, lon, label: city.name, quiet: true }) : null;
+    if (speak) await this.voice.speak(line);
+    await cams;
+  }
+
+  /** Every few seconds: if the headset is falling behind with holograms up, say so (at most every 3 minutes). */
+  perfCheck(S) {
+    const target = S.target || 72, slow = S.fps && S.fps < target * 0.8 && (S.holos?.length || S.cams);
+    this.slowRuns = slow ? (this.slowRuns || 0) + 1 : 0;
+    if (this.slowRuns < 2 || state.assistant === 'speaking' || Date.now() - (this.perfWarned || 0) < 180000) return;
+    this.perfWarned = Date.now();
+    const heavy = [...(S.holos || [])].sort((a, b) => b.dots - a.dots)[0];
+    const m = `${this.title}, the headset is falling behind: ${Math.round(S.fps)} frames a second instead of ${target}.` + (heavy ? ` ${heavy.name} is the heaviest, at ${Math.round(heavy.dots / 1000)} thousand dots.` : '') + ' Say “lower the detail” or “close everything”.';
+    this.caption(m); this.voice.speak(m);
+  }
+
+  async perfCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); }, H = this.ui.holo, all = H.all?.() || [];
+    if (/\b(?:system|performance|gpu|cpu|frame ?rate|fps|memory|ram|resources?)\b.*\b(?:usage|doing|status|load|report|check|how|use|using)\b|^how (?:is|are) (?:the )?(?:system|headset|performance|you running)|^(?:system|performance) (?:status|report|check)$/.test(c)) {
+      this.caption(command, 'user');
+      const S = { ...(state.sys || {}), holos: all.map((h) => ({ name: h.spec.name, dots: h.dotCount() })), cams: this.ui.cams?.wall.screens.length || 0 }, dots = S.holos.reduce((n, h) => n + h.dots, 0);
+      await say(`${S.fps ? `Running at ${Math.round(S.fps)} frames a second of ${S.target || 72}` : 'Still measuring the frame rate'}${S.memMB ? `, using ${Math.round(S.memMB)} megabytes of memory` : ''}. `
+        + (S.holos?.length ? `${S.holos.length} hologram${S.holos.length > 1 ? 's' : ''} with ${Math.round(dots / 1000)} thousand dots` : 'No holograms up') + (S.cams ? ` and ${S.cams} camera screens.` : '.')
+        + ` The browser doesn't let me read the graphics chip's own usage or temperature, ${this.title}, so the frame rate is my gauge.`);
+      return true;
+    }
+    if (/\b(?:lower|reduce|decrease|cut|drop)\b.*\b(?:detail|particles?|particle density|dots|quality|rendering)\b|\b(?:optimi[sz]e|lighten)\b.*\b(?:rendering|performance|holograms?)\b/.test(c)) {
+      this.caption(command, 'user'); const f = /quality|rendering/.test(c) ? null : 0.5;
+      if (f) all.forEach((h) => h.setDensity((h.density || 1) * f));
+      this.ui.quality?.(true); savePrefs({ lowDetail: true });
+      await say(f ? `Done, ${this.title}: half the dots, and lighter rendering at the edges of your view.` : `Done, ${this.title}: lighter rendering at the edges of your view.`); return true;
+    }
+    if (/\b(?:restore|raise|increase|full|maximum|back to (?:full|normal))\b.*\b(?:detail|particles?|dots|quality|rendering)\b/.test(c)) {
+      this.caption(command, 'user'); all.forEach((h) => h.setDensity(1)); this.ui.quality?.(false); savePrefs({ lowDetail: false });
+      await say(`Full detail again, ${this.title}.`); return true;
+    }
+    if (/\b(?:bring back|restore|reopen|undo closing)\b.*\b(?:closed|what i closed|holograms?|projections?|last one)\b/.test(c)) {
+      this.caption(command, 'user');
+      const st = H.closedSpecs?.() || [];
+      if (!st.length) { await say(`There's nothing to bring back, ${this.title}.`); return true; }
+      const back = st.splice(-3); back.forEach((spec, i) => H.show(spec, { keep: i > 0 }));
+      await say(`Back again: ${back.map((x) => x.name).join(', ')}.`); return true;
+    }
+    if (/^(?:close|clear) (?:everything|all of it|it all|all holograms(?: and cameras)?)$/.test(c)) {
+      this.caption(command, 'user'); this.ui.holo?.closeAll?.(); this.ui.cams?.wall.closeAll();
+      await say(`Everything's closed, ${this.title}. Say “bring back what I closed” if you need it.`); return true;
+    }
+    return false;
+  }
+
+  /** Public cameras: near a place, across a country, or near you. Returns how many came up. */
+  async showCams({ lat, lon, country = null, label, quiet = false }) {
+    const C = this.ui.cams, say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    if (!localKeys().windy) {
+      await say(`For public cameras I need a free Windy key, ${this.title}. Get one at api dot windy dot com slash keys, then add it in Settings, under Keys.`); return 0;
+    }
+    const q = country ? { country, limit: 8 } : { lat, lon, radius: 40, limit: 6 };
+    let r = await C.find(q);
+    if (!r.error && !r.cams.length && !country) r = await C.find({ ...q, radius: 150 }); // a wider circle
+    if (r.error) { await say(r.error === 'badkey' ? `Windy didn't accept the camera key, ${this.title}. Check it in Settings, under Keys.` : `I couldn't reach the camera service just now, ${this.title}. If it keeps happening, check the Windy key in Settings, under Keys.`); return 0; }
+    if (!r.cams.length) { await say(`I found no public cameras around ${label}, ${this.title}.`); return 0; }
+    const globe = this.ui.holo.all?.().find((x) => x.kind === 'globe');
+    if (globe && globe.size > 1.4) globe.size = 1.4; // the Earth steps back so the screens fit round it
+    C.wall.requery = () => C.find(q).then((x) => x.cams || []);
+    C.wall.add(r.cams, globe?.root || null);
+    const live = r.cams.filter((c) => c.live).length;
+    const m = `${r.cams.length} camera${r.cams.length > 1 ? 's' : ''} around ${label}` + (live ? `, ${live} with a live stream.` : ', with pictures and timelapses but no live streams.') + ' Tap one to bring it closer.';
+    if (!quiet) await say(m); else this.caption(m);
+    return r.cams.length;
+  }
+
+  async camTap(s) {
+    const r = this.ui.cams.wall.tap(s), say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    if (r === 'big') await say(`${s.cam.title}${s.cam.live ? '. Tap again for the live stream.' : '. Tap again for its timelapse.'}`);
+    else if (r === 'live') await say(`Opening the live stream in the browser, ${this.title}.`);
+    else if (r === 'timelapse') await say(`This camera has no live stream, ${this.title}, so I'm opening today's timelapse. It's recorded, not live.`);
+  }
+
+  async cameraCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
+    const W = this.ui.cams?.wall; if (!W) return false;
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    if (W.open && /\b(?:close|hide|remove|turn off|get rid of)\b.*\b(?:all (?:the )?)?(?:cameras?|feeds?|camera feeds?)\b/.test(c)) {
+      this.caption(command, 'user');
+      if (/\b(?:this|that|the selected|the big)\b/.test(c) && W.selected()) { W.close(W.selected()); await say(`Closed, ${this.title}.`); } else { W.closeAll(); await say(`Cameras closed, ${this.title}.`); }
+      return true;
+    }
+    if (W.open && /\b(?:minimi[sz]e|shrink|smaller)\b.*\bcameras?\b|\bcameras?\b.*\b(?:smaller|minimi[sz]ed?)\b/.test(c)) { this.caption(command, 'user'); W.setSmall(true); await say(`Done, ${this.title}.`); return true; }
+    if (W.open && /\b(?:bigger|larger|full size|restore)\b.*\bcameras?\b|\bcameras?\b.*\b(?:bigger|larger|full size)\b/.test(c)) { this.caption(command, 'user'); W.setSmall(false); await say(`Done, ${this.title}.`); return true; }
+    if (W.open && /^(?:open|play|show) (?:the |this |that )?(?:live )?(?:stream|camera|feed)$/.test(c) && W.selected()) { this.caption(command, 'user'); await this.camTap(W.selected()); return true; }
+    let m = c.match(/^(?:show me |find |open |bring up |what are )?(?:the |some |all |any )?(?:available |public |live |street )*(?:cameras?|webcams?|cams|camera feeds?|feeds)\s+(?:in|of|at|across|around|near|from|over)\s+(.+)$/)
+      || c.match(/^(?:show me |take me to )?the streets of (.+)$/) || c.match(/^(?:show me )?(?:live |public )*(?:cameras?|webcams?) (?:near|around) (me|here|this location|this place|where i am)$/);
+    let places = null;
+    if (!m) { // "show me London and Dubai (simultaneously)"
+      const m2 = c.match(/^show me (.+?) and (.+?)(?: simultaneously| at the same time| together)?$/);
+      if (!m2) return false;
+      await geo().catch(() => null);
+      const a = findPlace(m2[1]), b = findPlace(m2[2]);
+      if (!a || !b) return false;
+      places = [a, b];
+    }
+    this.caption(command, 'user');
+    await geo().catch(() => null);
+    const near = m && /^(?:me|here|this location|this place|where i am)$/.test(m[1].trim());
+    if (near) {
+      const f = this.placeFocus, you = this.ui.holo.you?.();
+      const at = f ? { lat: f.lat, lon: f.lon, label: f.name } : you ? { lat: you.lat, lon: you.lon, label: 'you' } : null;
+      if (!at) { await say(`I don't know where you are yet, ${this.title}. Allow location for this page.`); return true; }
+      await this.showCams(at); return true;
+    }
+    places ||= [findPlace(m[1].replace(/\s+(?:simultaneously|together|right now|now)$/, ''))];
+    if (!places[0]) { await say(`I don't know where ${m[1]} is, ${this.title}.`); return true; }
+    // the Earth turns to the first place; cameras come up for each
+    let h = this.ui.holo.all?.().find((x) => x.kind === 'globe');
+    if (!h) h = this.ui.holo.show(this.ui.holo.earth());
+    const first = places[0], ll = (p) => (p.type === 'city' ? { lat: p.city[3], lon: p.city[2], label: p.city[0] } : { lat: p.k.c[1], lon: p.k.c[0], label: p.k.n, country: p.k.cc });
+    h.focusOn(ll(first).lat, ll(first).lon, places.length > 1 ? 1.2 : first.type === 'city' ? 2.4 : 1.6); h.showPlace(first.k, first.type === 'city' ? { lat: first.city[3], lon: first.city[2] } : null);
+    let n = 0;
+    for (const p of places) { const x = ll(p); n += await this.showCams({ ...x, country: p.type === 'country' ? p.k.cc : null, quiet: places.length > 1 }); }
+    if (places.length > 1 && n) await say(`${n} cameras across ${places.map((p) => ll(p).label).join(' and ')}, ${this.title}. Tap one to bring it closer.`);
+    return true;
+  }
+
+  /** Colours of the holograms by voice: all, one, the Earth, each different, two-colour blends, glow, transparency. */
+  async colourCommand(c, command) {
+    const H = this.ui.holo, all = H.all?.() || [];
+    if (!all.length) return false;
+    const say = (t) => this.voice.speak(t);
+    const NAMES = { white: '#f4f7fa', silver: '#cfd8de', grey: '#a7b0b6', gray: '#a7b0b6', 'metallic grey': '#9aa4ab', cyan: '#5fdcf5', 'soft blue': '#8ab8ff', blue: '#4f8dff',
+      'light blue': '#9cc9ff', 'dark blue': '#2f5fd0', teal: '#3fd0c0', green: '#5fe08a', yellow: '#ffe066', gold: '#ffc94d', orange: '#ffa043', red: '#ff5a4f', pink: '#ff8ad0', purple: '#b18cff', violet: '#b18cff', magenta: '#ff5ae0' };
+    const names = Object.keys(NAMES).sort((x, y) => y.length - x.length).join('|');
+    const colours = (t) => { const out = []; const re = new RegExp(`\\b(${names})\\b`, 'g'); let m; while ((m = re.exec(t))) out.push(NAMES[m[1]]); return out; };
+    const target = (t) => /\b(?:all(?: the| my)? holograms?|every hologram|everything|all of them|the (?:entire|whole) (?:lab(?:oratory)?|room|scene|workspace)|the lab(?:oratory)?)\b/.test(t) ? 'all'
+      : /\b(?:the )?(?:earth|globe|world|planet)\b/.test(t) ? 'globe' : /^(?:it|this|that|the hologram|this hologram|that hologram|the model|this one)$/.test(t.trim()) ? 'active' : null;
+    // back to how they were
+    if (/\b(?:return|reset|restore|go back|change back|put back|back to)\b.*\b(?:original|default|normal|usual)\b.*\bcolou?rs?\b|^(?:original|default) colou?rs?$/.test(c)) {
+      this.caption(command, 'user'); all.forEach((h) => { h.setColour(null); h.setAlpha(1); h.bright = 1; if (h.kind !== 'globe') h.trueColor = prefs.holoColour ? 1 : 0; });
+      await say(`Everything is back to its original colours, ${this.title}.`); return true;
+    }
+    if (/\b(?:give|make|colou?r)\b.*\b(?:every|each) (?:hologram|one|of them)\b.*\bdifferent colou?r|\bdifferent colou?rs?\b.*\b(?:each|every|all)\b/.test(c)) {
+      this.caption(command, 'user'); const pal = ['#5fdcf5', '#ffc94d', '#b18cff', '#5fe08a', '#ff8ad0', '#ffa043'];
+      all.forEach((h, i) => { h.trueColor = 0; h.setColour(pal[i % pal.length]); });
+      await say(all.length > 1 ? `Done, ${this.title}: each one has its own colour now.` : `Done, ${this.title}. There's only one up, so it gets cyan.`); return true;
+    }
+    // glow and transparency
+    const tgt0 = (c.match(/\b(?:make|turn)\s+(.+?)\s+(?:more |less |a bit |slightly )*(?:transparent|see[- ]through|solid|opaque)\b/) || [])[1];
+    if (/\b(?:transparent|see[- ]through|opaque|solid)\b/.test(c) && /^(?:make|turn|more|less)/.test(c) && (!tgt0 || target(tgt0))) {
+      this.caption(command, 'user'); const list = tgt0 && target(tgt0) === 'all' ? all : [H.active() || all[0]];
+      const more = /\b(?:more transparent|see[- ]through|transparent)\b/.test(c) && !/\bless transparent\b/.test(c);
+      list.forEach((h) => h.setAlpha((h.shared.uAlpha.value || 1) + (more ? -0.3 : 0.3)));
+      await say(more ? `More transparent, ${this.title}.` : `More solid, ${this.title}.`); return true;
+    }
+    if (/^(?:make |turn )?(?:the )?(?:glow|holograms?|it|everything)?\s*(?:glow )?(?:brighter|dimmer|stronger|softer|more glow|less glow)|\b(?:increase|decrease|raise|lower|reduce) (?:the )?glow\b/.test(c)) {
+      this.caption(command, 'user'); const up = /brighter|stronger|more glow|increase|raise/.test(c), list = /\ball|everything|holograms\b/.test(c) ? all : [H.active() || all[0]];
+      list.forEach((h) => { h.bright = Math.max(0.35, Math.min(2, (h.bright || 1) * (up ? 1.35 : 0.72))); });
+      await say(up ? `Brighter, ${this.title}.` : `Softer, ${this.title}.`); return true;
+    }
+    // "make all holograms white", "change the entire lab to grey and cyan", "make the earth blue and white", "make it red"
+    const m = c.match(/^(?:please )?(?:make|turn|change|colou?r|paint|set)\s+(.+?)\s+(?:to |into |in |the colou?r )?((?:(?:metallic |soft |light |dark )?[a-z]+)(?:\s*(?:and|,|&|with|to)\s*(?:(?:metallic |soft |light |dark )?[a-z]+))?)(?:\s+colou?rs?)?$/);
+    if (!m) return false;
+    const who = target(m[1]), cols = colours(m[2]);
+    if (!who || !cols.length || colours(m[1]).length) return false;
+    this.caption(command, 'user');
+    const list = who === 'all' ? all : who === 'globe' ? all.filter((h) => h.kind === 'globe') : [H.active() || all[0]];
+    if (!list.length) { await say(`The Earth isn't up right now, ${this.title}. Say “show me the Earth” first.`); return true; }
+    list.forEach((h) => { h.trueColor = 0; h.setColour(cols[0], cols[1] || null); });
+    await say(`Done, ${this.title}.`); return true;
+  }
+
   async showHologram(what) {
     const H = this.ui.holo, say = async (m) => { this.caption(m); await this.voice.speak(m); };
     const spec = H.builtIn(what);
@@ -403,7 +626,7 @@ export class Assistant {
         try {
           const better = await H.design({ request: subject, current: s2, reference, views });
           better.kind = 'landmark';
-          if (!better.parts?.length || better.parts.length < s2.parts.length * 0.7) break; // never swap for a simpler model
+          if (!better.parts?.length || better.parts.length < s2.parts.length * 0.7) { console.warn('refine: kept the better design', s2.parts.length, '→', better.parts?.length); continue; } // never swap for a simpler model
           s2 = { ...better, id: s2.id };
           if (h && H.all().includes(h)) H.replace(h, s2); else h = H.show(s2, { keep: this.keepNext });
         } catch (e) { console.warn('refine', e); break; }
@@ -475,6 +698,11 @@ export class Assistant {
 
   /** You pinched (or clicked) a part: it is selected, and BYTESTEIN names it. "What is this?" then means that part. */
   async holoTap(h, part, speak = true) {
+    if (h.kind === 'globe' && part.id === 'earth' && h.lastHit) { // you touched a country
+      await geo().catch(() => null);
+      const k = countryAt(h.lastHit.lat, h.lastHit.lon);
+      if (k) return this.focusPlace(h, { type: 'country', k }, speak);
+    }
     const sel = h.select(part.id);
     if (!sel) { this.caption('Selection cleared.'); return; }
     this.caption(`${sel.label}${sel.info ? ' — ' + sel.info : ''}`);
@@ -556,6 +784,7 @@ export class Assistant {
 
   /** How tall someone is, from their specs ("Height: 1.70 m", "170 cm", "5 ft 7 in"); 1.75 m if no one says. */
   realHeight(h) {
+    if (h.spec.dims?.height) return h.spec.dims.height;
     const f = (h.spec.facts || []).join(' · ');
     let m = f.match(/height[^·]*?(\d(?:[.,]\d+)?)\s*m\b/i); if (m) return parseFloat(m[1].replace(',', '.'));
     m = f.match(/height[^·]*?(\d{3})\s*cm/i); if (m) return parseInt(m[1], 10) / 100;
