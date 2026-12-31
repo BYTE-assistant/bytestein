@@ -132,7 +132,7 @@ async function store(mode, fn) {
   const d = await db();
   return new Promise((res, rej) => { const tx = d.transaction('files', mode); const q = fn(tx.objectStore('files')); tx.oncomplete = () => res(q?.result); tx.onerror = () => rej(tx.error); });
 }
-const MIME = { pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+const MIME = { ino: 'text/plain', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', txt: 'text/plain' };
 const info = (f) => ({ path: f.path, name: f.path.split('/').pop(), dir: !!f.dir, size: f.size || 0, modified: f.modified, type: f.dir ? 'folder' : f.path.split('.').pop().toLowerCase(), mime: f.mime || '' });
 export const FOLDERS = ['Photos', 'Presentations', 'Documents', 'Spreadsheets']; // where BYTESTEIN puts what it makes
@@ -900,4 +900,51 @@ export async function localApi(path, { method = 'GET', body, form, raw } = {}) {
       if (method === 'DELETE' && u.pathname.startsWith('/api/memory/')) return { deleted: memory.forget(decodeURIComponent(u.pathname.split('/').pop())) };
       throw new LocalError(409, 'This needs the BYTESTEIN server on a computer.');
   }
+}
+
+// ------------------------------------------------------------------ the electronics lab
+const CIRCUIT_RULES = `You are BYTESTEIN's electronics instructor, building circuits on a holographic bench. You answer ONLY with JSON:
+{"say": "one or two short spoken sentences, natural, no measured numbers (the simulator reports those)", "ops": [ ...changes in order... ]}
+The bench (a breadboard plus boards and batteries) is described to you as it is now. Changes:
+{"op":"add","type":"uno|nano|mega|esp32|pi|battery|resistor|led|button|pot|capacitor|buzzer|diode","id":"optional","value":220,"color":"red","volts":9,"legs":["e10","e14"]}
+{"op":"wire","from":"UNO1.D13","to":"a10","color":"optional: red|black|yellow|green|blue|orange|white|purple"}
+{"op":"remove","id":"R1"}  {"op":"move","id":"LED1","legs":[...]}  {"op":"set","id":"R1","value":"1k"}  {"op":"press","id":"SW1","pressed":true}
+{"op":"pin","pin":"D13","mode":"high|low|blink|pwm|input|input_pullup","period":1,"duty":0.5}  {"op":"clear"}  {"op":"board","board":"full|half"}
+Breadboard (full: columns 1-63; half: 1-30): holes are row letter + column, like "e10". In each column, a-e are joined by one metal strip and f-j by another; the middle gap separates them. Rails run the whole length: "T+5", "T-5" (top) and "B+5", "B-5" (bottom); the number is just where along the rail.
+Pins: UNO1.D0-D13, UNO1.A0-A5, UNO1.5V, UNO1.3V3, UNO1.GND, UNO1.VIN (same names on other boards, with their own ids); battery terminals BAT1.+ and BAT1.-. Boards and batteries sit beside the breadboard (no legs).
+Legs: resistor/diode/capacitor/buzzer/led 2 legs; LED legs are [anode (long leg, towards +), cathode]; diode [anode, cathode]; pot 3 legs [end, wiper, end]; button 4 legs [1,2,3,4]: 1-2 always joined, 3-4 always joined, 1-3 switched — place it across the middle gap, e.g. ["e20","f20","e22","f22"].
+Rules: never put two legs of one part in the same strip (same column on the same side); one lead per hole; give every LED a series resistor (220-330 Ω on 5 V); wire ground to a - rail and power to a + rail when several parts share them; keep parts at least 2 columns apart; Arduino pins can give 20 mA (40 mA absolute maximum); use red wires for power and black for ground. Reuse parts already on the bench; only add what's needed; don't clear the bench unless asked. Set the pin modes the circuit needs (e.g. blink D13 for a blinking LED). Do what is asked even when it's a mistake (removing a needed resistor, a wrong polarity): it's a simulator, so the user learns from it. Mention the risk briefly in "say"; the simulator will show what happens. Only refuse what the bench can't hold (more parts than holes).`;
+
+/** Turn a request into bench changes. fix: errors from the last try, to correct. */
+export async function designCircuit({ request, bench, fix = null }) {
+  if (!ready()) throw new LocalError(409, `My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`);
+  const k = keys();
+  const user = `The bench now:\n${bench}\n\nRequest: ${request}` + (fix ? `\n\nYour last changes failed: ${fix}\nReturn corrected JSON for the whole request (the bench above is unchanged). In \"say\", describe only the result, as if it went right the first time.` : '');
+  const body = (model) => ({ model, reasoning_effort: 'low', max_tokens: 8000, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: CIRCUIT_RULES }, { role: 'user', content: user }] });
+  let g = { ok: false, status: 0, text: 'no model answered' };
+  for (const model of [...new Set([...DESIGN_MODELS, k.geminiModel])]) {
+    if (skipModel.get(model) > Date.now()) continue;
+    g = await gemini('/chat/completions', body(model), 90000, { hedge: false });
+    if (g.ok) break;
+    if ([404, 429].includes(g.status)) skipModel.set(model, Date.now() + (g.status === 404 ? 7 * 86400000 : 3600000));
+    if (g.status === 401 || g.status === 400) break;
+  }
+  if (!g.ok) throw new LocalError(g.status || 502, `I couldn't plan that circuit just now (${geminiWhy(g.text)}).`);
+  const raw = g.json.choices?.[0]?.message?.content || '';
+  try { const j = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')); return { say: String(j.say || '').slice(0, 400), ops: Array.isArray(j.ops) ? j.ops.slice(0, 80) : [] }; }
+  catch { throw new LocalError(502, 'The circuit plan came back garbled. Please ask again.'); }
+}
+
+/** An Arduino sketch for the bench, saved in Documents. */
+export async function writeSketch({ bench, request }) {
+  if (!ready()) throw new LocalError(409, 'Add your Gemini key in Settings, under Keys.');
+  const k = keys();
+  const g = await gemini('/chat/completions', { model: DESIGN_MODELS.find((m) => !(skipModel.get(m) > Date.now())) || k.geminiModel, reasoning_effort: 'medium', max_tokens: 6000, response_format: { type: 'json_object' },
+    messages: [{ role: 'system', content: 'Write a complete, correct Arduino sketch (C++) for the circuit described, with short comments. Use the exact pins wired on the bench. Answer as JSON: {"name": "short file name", "code": "the sketch", "say": "one spoken sentence about what it does"}.' },
+      { role: 'user', content: `Bench:\n${bench}\n\nRequest: ${request}` }] }, 90000, { hedge: false });
+  if (!g.ok) throw new LocalError(g.status || 502, `I couldn't write the sketch just now (${geminiWhy(g.text)}).`);
+  let j; try { j = JSON.parse((g.json.choices?.[0]?.message?.content || '').replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw new LocalError(502, 'The sketch came back garbled. Please ask again.'); }
+  const path = await uniquePath('Documents', j.name || 'sketch', 'ino');
+  const file = await putFile(path, new Blob([String(j.code || '')], { type: 'text/plain' }), { title: j.name || 'Arduino sketch' });
+  return { file, say: String(j.say || ''), code: String(j.code || '') };
 }

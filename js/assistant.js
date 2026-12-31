@@ -10,7 +10,7 @@ import * as calendar from './calendar.js';
 import * as timers from './timers.js';
 import * as calls from './calls.js';
 import * as lock from './voicelock.js';
-import { keys as localKeys, subjectSpecs, visibleFraction } from './local.js';
+import { keys as localKeys, subjectSpecs, visibleFraction, designCircuit, writeSketch } from './local.js';
 import { lookup, factsFrom, imageData } from './media.js';
 
 // The name, as speech recognisers write it: "Bytestein", "Byte Stein", "Bite-stein", "Byte"…
@@ -92,6 +92,7 @@ export class Assistant {
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
     if (await this.panelsCommand(command)) return; // "spawn the panels" / "hide the panels"
     if (await this.perfCommand(command)) return; // "how is the system doing", "lower the detail", "bring back what I closed"
+    if (await this.labCommand(command)) return; // the electronics lab: "open the electronics lab", "add a red LED", "why isn't it lit?"
     if (await this.cameraCommand(command)) return; // "show me cameras in Tokyo", "close the cameras"
     if (await this.placeCommand(command)) return; // "show me Japan", "zoom into Tokyo": the Earth turns to it
     if (await this.holoCommand?.(command)) return; // holograms and ideas
@@ -229,6 +230,7 @@ export class Assistant {
     this.idea && (clearTimeout(this.idea.timer), this.idea = null);
     this.ui.holo?.closeAll?.();
     this.ui.cams?.wall.closeAll();
+    this.ui.lab?.bench().closeAll(); // benches are saved; "open the lab" brings them back
     this.ui.spawnPanels(false);
     this.ui.closeWindow?.();
     if (state.travel) this.ui.travel('home');
@@ -424,6 +426,125 @@ export class Assistant {
     await cams;
   }
 
+  // ------------------------------------------------------------ the electronics lab
+  async labCommand(command) {
+    const L = this.ui.lab; if (!L) return false;
+    const B = L.bench(), C = L.circuit, c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
+    const say = async (m) => { this.caption(m); await this.voice.speak(unitsSpoken(m)); }; // the caption keeps the symbols; the voice says the words
+    const user = () => this.caption(command, 'user');
+    const lab = () => B.active;
+    // opening, workspaces, closing
+    if (/\b(?:open|start|show|bring up|go to|launch|take me to)\b.*\b(?:electronics?|electrical|circuits?|arduino|engineering)\b.*\b(?:lab|labs|workspace|bench|workshop)\b|^(?:the )?(?:electronics|arduino|circuit) (?:lab|bench|workspace)$/.test(c)) {
+      user(); const had = B.open, l = B.openLab(); const n = l.ws.comps.length;
+      await say(had ? `The lab is open, ${this.title}.` : n ? `${l.ws.name} is back on the bench as you left it, ${this.title}.` : `Your electronics bench is ready, ${this.title}: a full-size breadboard. Tell me what to build, or ask for parts.`);
+      return true;
+    }
+    let m = c.match(/^(?:open |make |start |create |give me )?(?:a )?(?:new|another|second|third|fresh) (?:electronics )?(?:workspace|bench|lab)(?: (?:called|named) (.+))?$/);
+    if (m) { user(); const l = B.openLab({ fresh: true, name: m[1] ? m[1].replace(/\b\w/g, (x) => x.toUpperCase()) : null }); await say(`${l.ws.name} is open beside the others, ${this.title}.`); return true; }
+    if (!B.open && /\b(?:build|make|design|wire up|create|show me)\b.*\b(?:circuit|breadboard|arduino|led circuit|traffic light)\b/.test(c)) { B.openLab(); }
+    if (!B.open) return false;
+    m = c.match(/^(?:switch|go|move) to (?:the )?(?:workspace |bench )?(.+)$/);
+    const savedName = (x) => B.saved().find((w) => w.name.toLowerCase() === x.trim() || w.name.toLowerCase() === `workspace ${x.trim()}`)?.name;
+    if (m && (B.find(m[1]) || savedName(m[1]))) {
+      user(); const open = B.find(m[1]); if (open) B.setActive(open); else B.openLab({ name: savedName(m[1]) });
+      await say(`${B.active.ws.name}, ${this.title}.`); return true;
+    }
+    if (/^(?:close|hide|exit|leave) (?:the |this |all )?(?:electronics )?(?:labs?|workspaces?|benches?|bench)(?: workspaces?)?$/.test(c)) {
+      user(); const all = /\ball\b|labs|workspaces|benches/.test(c); all ? B.closeAll() : B.close(); await say(`Closed and saved, ${this.title}.`); return true;
+    }
+    if (/^(?:clear|empty|reset) (?:the |this |my )?(?:bench|breadboard|board|circuit|workspace)$/.test(c)) { user(); C.apply(lab().ws, { op: 'clear' }); lab().selected = null; lab().refresh(); await say(`The bench is clear, ${this.title}.`); return true; }
+    if (/\b(?:life|real|actual|true) size\b/.test(c)) { user(); lab().setMag(1); await say(`Life size, ${this.title}: exactly as big as the real parts. Come close to see the holes.`); return true; }
+    if (/\b(?:magnif\w*|bigger|zoom in|enlarge|larger)\b/.test(c) && !/\bresist|led\b/.test(c)) { user(); lab().setMag(Math.min(5, lab().mag * 1.6)); await say(`Magnified ${lab().mag.toFixed(1)} times, ${this.title}.`); return true; }
+    if (/\b(?:smaller|zoom out|shrink)\b/.test(c)) { user(); lab().setMag(Math.max(1, lab().mag / 1.6)); await say(`Done, ${this.title}.`); return true; }
+    const ws = lab().ws, mcu = ws.comps.find((x) => x.type in C.BOARDS_MCU);
+    const after = async (prefix) => { lab().refresh(); const line = [prefix, this.labSummary(lab())].filter(Boolean).join(' '); await say(line); };
+    // pins, by voice: quick and exact
+    m = c.match(/^(?:turn|switch|set|put|make) (?:digital )?(?:pin )?d?(\d{1,2}) (?:to )?(on|off|high|low)$/);
+    if (!m) { const m2 = c.match(/^(?:turn|switch) (on|off) (?:digital )?(?:pin )?d?(\d{1,2})$/); if (m2) m = [m2[0], m2[2], m2[1]]; }
+    if (m && mcu) { user(); const pin = m[1], on = /on|high/.test(m[2]); const r = C.apply(ws, { op: 'pin', pin, mode: on ? 'high' : 'low' }); if (r.error) { await say(`${r.error}, ${this.title}.`); return true; } await after(`Pin ${pin} ${on ? 'high' : 'low'}.`); return true; }
+    m = c.match(/^(?:make )?(?:pin )?(?:d)?(\d{1,2})? ?blink(?: pin)?(?: d)?(?: (\d{1,2}))?(?:(?: once)? every ([\d.]+|half a|a) ?(seconds?|second|ms|milliseconds?)?)?$/);
+    if (m && mcu && (m[1] || m[2] || ws.comps.some((x) => x.type === 'led'))) {
+      user(); const pin = m[1] || m[2] || '13'; let per = 1;
+      if (m[3]) per = m[3] === 'half a' ? 0.5 : m[3] === 'a' ? 1 : +m[3]; if (/^ms|milli/.test(m[4] || '')) per /= 1000;
+      const r = C.apply(ws, { op: 'pin', pin, mode: 'blink', period: per }); if (r.error) { await say(`${r.error}, ${this.title}.`); return true; }
+      await after(`Pin ${pin} blinks every ${per} second${per === 1 ? '' : 's'}.`); return true;
+    }
+    m = c.match(/^(?:set|dim|put) (?:pin )?d?(\d{1,2}) (?:to )?(\d{1,3}) ?(?:%|percent)$/);
+    if (m && mcu) { user(); const r = C.apply(ws, { op: 'pin', pin: m[1], mode: 'pwm', duty: +m[2] / 100 }); if (r.error) { await say(`${r.error}, ${this.title}.`); return true; } await after(`Pin ${m[1]} at ${m[2]} percent, by PWM.`); return true; }
+    m = c.match(/^(press|push|hold|release|let go of) (?:the )?(?:push )?(?:button|switch)(?: (\w+))?$/);
+    if (m) { user(); const r = C.apply(ws, { op: 'press', id: m[2] && /\d/.test(m[2]) ? m[2] : null, pressed: !/release|let go/.test(m[1]) }); if (r.error) { await say(`${r.error}, ${this.title}.`); return true; } await after(/release|let go/.test(m[1]) ? 'Released.' : 'Pressed.'); return true; }
+    // readings: always from the simulator
+    m = c.match(/\b(current|voltage|power|reading|readings)\b.*\b(?:through|across|of|at|in|on|for)\b (?:the )?(.+)$/);
+    if (m) {
+      const who = this.labFind(lab(), m[2]);
+      if (who) { user(); lab().select(who.id); await say(this.labReading(lab(), who.id)); return true; }
+    }
+    m = c.match(/^what (?:does|is) (?:pin )?a(\d)(?: read(?:ing)?)?$/);
+    if (m && mcu) { user(); const v = lab().result.on.nodes[`${mcu.id}.A${m[1]}`] ?? 0; await say(`A${m[1]} reads about ${Math.round(Math.max(0, Math.min(5, v)) / C.BOARDS_MCU[mcu.type].vcc * 1023)}, ${this.title}: ${v.toFixed(2)} volts.`); return true; }
+    if (/\b(?:why|what'?s wrong|troubleshoot|debug|check (?:my|the|this) (?:circuit|wiring|board)|is (?:it|this|my circuit) (?:right|correct|safe|ok)|simulate|run the simulation|test (?:my|the|this) circuit|explain (?:the|my|this) circuit)\b/.test(c)) {
+      user(); lab().refresh(); const r = lab().result;
+      if (!ws.comps.length) { await say(`The bench is empty, ${this.title}.`); return true; }
+      const bad = r.issues.filter((i) => i.level !== 'info');
+      if (!bad.length) { await say(`I ran the simulation, ${this.title}: no problems. ${this.labSummary(lab())}`); return true; }
+      await say(`I ran the simulation, ${this.title}. ${bad.slice(0, 2).map((i) => i.text).join(' ')}${bad.length > 2 ? ` And ${bad.length - 2} more on the board behind it.` : ''}`);
+      return true;
+    }
+    if (/\b(?:write|make|give me|generate|create)\b.*\b(?:code|sketch|program)\b/.test(c)) {
+      user(); this.status('Writing the sketch…');
+      try { const r = await writeSketch({ bench: C.describe(ws, lab().result), request: command }); this.ui.notifyFiles?.([r.file]); await say(`${r.say} It's saved in Documents as ${r.file.path.split('/').pop()}, ${this.title}.`); }
+      catch (e) { await say(e.message || `I couldn't write it just now, ${this.title}.`); }
+      finally { this.status(''); }
+      return true;
+    }
+    // anything else about parts and wiring: the AI plans the changes, the simulator checks them
+    if (!/\b(?:add|put|place|connect|wire|plug|remove|take out|delete|move|build|make|create|design|replace|change|swap|use|insert|led|leds|resistor|arduino|uno|nano|mega|esp32|raspberry|button|battery|pin|breadboard|circuit|potentiometer|pot|buzzer|diode|capacitor|rail|ground|gnd|5v|volts?|ohms?|traffic light)\b/.test(c)) return false;
+    user(); this.status('Planning the circuit…');
+    try {
+      let plan = await designCircuit({ request: command, bench: C.describe(ws, lab().result) }), errors = [];
+      const tryOps = (ops) => { const copy = JSON.parse(JSON.stringify(ws)), errs = []; for (const op of ops) { const r = C.apply(copy, op); if (r.error) errs.push(`${JSON.stringify(op)} → ${r.error}`); } return { copy, errs }; };
+      let t = tryOps(plan.ops);
+      if (t.errs.length) { plan = await designCircuit({ request: command, bench: C.describe(ws, lab().result), fix: t.errs.join('; ') }); t = tryOps(plan.ops); }
+      errors = t.errs;
+      if (!plan.ops.length) { await say(plan.say || `I'm not sure what to change, ${this.title}.`); return true; }
+      Object.assign(ws, t.copy); // apply what worked
+      await after(plan.say + (errors.length ? ` ${errors.length} change${errors.length > 1 ? 's' : ''} didn't fit: ${errors[0].split('→ ')[1]}.` : ''));
+    } catch (e) { await say(e.message || `I couldn't plan that circuit just now, ${this.title}.`); }
+    finally { this.status(''); }
+    return true;
+  }
+  /** One spoken line from the simulator: what's lit, what's wrong. */
+  labSummary(lab) {
+    const r = lab.result, ws = lab.ws, C = this.ui.lab.circuit, sp = (i) => spokenA(i);
+    const leds = ws.comps.filter((x) => x.type === 'led').map((l) => { const i = r.on.comps[l.id]?.i || 0, off = r.off?.comps[l.id]?.i; return i > 5e-4 ? `${l.id} ${off != null && off < 5e-4 ? 'blinks' : 'is lit'} at ${sp(i)}` : `${l.id} is dark`; });
+    const danger = r.issues.find((i) => i.level === 'danger' || i.level === 'error');
+    void C;
+    return [leds.length ? leds.join(', ') + '.' : '', danger ? `Careful: ${danger.text}` : ''].filter(Boolean).join(' ');
+  }
+  labReading(lab, id) {
+    const C = this.ui.lab.circuit, comp = lab.ws.comps.find((x) => x.id === id), R = lab.result.on.comps[id];
+    if (!R) return `${id} has no readings, ${this.title}.`;
+    const what = comp.type === 'resistor' ? `${id}, ${C.fmtOhms(comp.value).replace('Ω', 'ohms').replace('k', 'kilo').replace('M ', 'mega')}` : id;
+    const off = lab.result.off?.comps[id];
+    return `${what}: ${Math.abs(R.v).toFixed(2)} volts across it, ${spokenA(R.i)}, ${spokenW(R.p)}.` + (off && Math.abs(off.i - R.i) > 1e-4 ? ` When the pin is off, ${spokenA(off.i)}.` : '');
+  }
+  labFind(lab, name) {
+    const n = name.toLowerCase().replace(/^(?:the |that |this )/, '').trim(), ws = lab.ws;
+    return ws.comps.find((x) => x.id.toLowerCase() === n.replace(/\s+/g, '')) || ws.comps.find((x) => x.type === 'led' && /\bled|light\b/.test(n) && (!/(red|green|blue|yellow|white|orange)/.test(n) || n.includes(x.color)))
+      || ws.comps.find((x) => x.type === 'resistor' && /resistor/.test(n)) || ws.comps.find((x) => x.type === 'button' && /button|switch/.test(n)) || ws.comps.find((x) => x.type === 'buzzer' && /buzzer/.test(n)) || ws.comps.find((x) => x.type === 'pot' && /pot/.test(n)) || null;
+  }
+  async labTap(lab, id) {
+    if (!id) return;
+    lab.select(id);
+    if (lab.selected && lab.result.on.comps[id]) { const m = this.labReading(lab, id); this.caption(m); await this.voice.speak(m); }
+  }
+  async labMove(lab, id, legs) {
+    const C = this.ui.lab.circuit, before = JSON.stringify(lab.ws);
+    const r = C.apply(lab.ws, { op: 'move', id, legs });
+    if (r.error) { lab.ws = Object.assign(lab.ws, JSON.parse(before)); lab.refresh(); const m = `That spot doesn't work, ${this.title}: ${r.error}.`; this.caption(m); await this.voice.speak(m); return; }
+    lab.refresh();
+    const m = `${id} moved to ${legs.join(', ')}. ${this.labSummary(lab)}`; this.caption(m); await this.voice.speak(m);
+  }
+
   /** Every few seconds: if the headset is falling behind with holograms up, say so (at most every 3 minutes). */
   perfCheck(S) {
     const target = S.target || 72, slow = S.fps && S.fps < target * 0.8 && (S.holos?.length || S.cams);
@@ -464,7 +585,7 @@ export class Assistant {
       await say(`Back again: ${back.map((x) => x.name).join(', ')}.`); return true;
     }
     if (/^(?:close|clear) (?:everything|all of it|it all|all holograms(?: and cameras)?)$/.test(c)) {
-      this.caption(command, 'user'); this.ui.holo?.closeAll?.(); this.ui.cams?.wall.closeAll();
+      this.caption(command, 'user'); this.ui.holo?.closeAll?.(); this.ui.cams?.wall.closeAll(); this.ui.lab?.bench().closeAll();
       await say(`Everything's closed, ${this.title}. Say “bring back what I closed” if you need it.`); return true;
     }
     return false;
@@ -1339,3 +1460,8 @@ export class Assistant {
 
 export { RE as INTENTS };
 export function setVoiceMode(m) { savePrefs({ voiceMode: m }); }
+
+const spokenA = (i) => { const a = Math.abs(i); return a >= 1 ? `${a.toFixed(2)} amps` : a >= 1e-3 ? `${(a * 1e3).toFixed(1)} milliamps` : a >= 1e-6 ? `${Math.round(a * 1e6)} microamps` : 'no current'; };
+const spokenW = (p) => { const a = Math.abs(p || 0); return a >= 1 ? `${a.toFixed(2)} watts` : `${(a * 1e3).toFixed(1)} milliwatts`; };
+const unitsSpoken = (t) => t.replace(/(\d) ?mA\b/g, '$1 milliamps').replace(/(\d) ?µA\b/g, '$1 microamps').replace(/(\d) ?kΩ/g, '$1 kilo-ohms').replace(/(\d) ?MΩ/g, '$1 mega-ohms').replace(/(\d) ?Ω/g, '$1 ohms')
+  .replace(/(\d) ?mW\b/g, '$1 milliwatts').replace(/(\d) ?W\b/g, '$1 watts').replace(/(\d) ?V\b/g, '$1 volts').replace(/(\d) ?A\b/g, '$1 amps');
