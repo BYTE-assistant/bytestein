@@ -533,7 +533,7 @@ Use 40 to 160 parts: enough that it is unmistakably the real thing. Break it int
 Everything stands on or above the ground and touches where it should. Colours: "real" is the true colour, used when the user asks for true colours.`;
 
 /** Make a hologram from a description, or change the current one. Returns { name, say, parts, facts }. */
-export async function designHologram({ request, current = null, selected = null, reference = null }) {
+export async function designHologram({ request, current = null, selected = null, reference = null, views = null }) {
   if (!ready()) throw new LocalError(409, `My reasoning core isn't set up yet, ${title()}. Add your Gemini key in Settings, under Keys.`);
   const k = keys();
   const user = current
@@ -541,11 +541,31 @@ export async function designHologram({ request, current = null, selected = null,
       (selected ? `The user is pointing at / has selected the part "${selected.id}" (${selected.label}). "this", "it" or "that part" means this part.\n` : '') +
       `Change it as asked and return the WHOLE updated hologram (keep ids of unchanged parts and their "real" colours, keep the name unless asked). Request: ${request}`
     : `Create a hologram of: ${request}` + (reference?.text ? `\n\nWhat is known about it (use these real figures):\n${reference.text.slice(0, 2500)}` : '');
-  const content = reference?.image ? [{ type: 'text', text: user + '\n\nThe attached photo shows the real thing: match it.' }, { type: 'image_url', image_url: { url: reference.image } }] : user;
+  const photos = (reference?.images || (reference?.image ? [reference.image] : [])).filter(Boolean).slice(0, 3);
+  let content = photos.length ? [{ type: 'text', text: user + `\n\nThe attached photo${photos.length > 1 ? 's show' : ' shows'} the real thing: match it.` }, ...photos.map((url) => ({ type: 'image_url', image_url: { url } }))] : user;
+  if (current && views?.length) { // checking a design against the real thing, and fixing it
+    content = [
+      { type: 'text', text: `You are checking your own hologram design against the real ${request}.\n` +
+        (photos.length ? `First come ${photos.length} photo(s) of the real thing, then` : 'Next come') + ` ${views.length} renders of your current model (${views.map((v) => v.label).join(', ')}), drawn as solid shapes in its "real" colours.\n` +
+        `Compare them carefully, like an architect checking a scale model: overall proportions (height vs width), the silhouette and how it tapers, the number and placement of tiers, towers, columns, windows rows, arches, domes, spires; anything missing, extra, misplaced, the wrong size or the wrong colour.\n` +
+        `Then return the WHOLE corrected hologram as JSON, in the same format: fix every difference, and add detail where the real thing has detail your model lacks (aim for 80-160 parts). Keep the ids of parts you keep. Put the most important fixes you made in "say" as one short spoken sentence.\n` +
+        (reference?.text ? `What is known about it:\n${reference.text.slice(0, 2000)}\n` : '') +
+        `Current hologram (JSON):\n${JSON.stringify({ name: current.name, parts: current.parts.map(({ id, label, info, shape, size, pos, rot, taper, real, profile, footprint, wall }) => ({ id, label, info, shape, size, pos, rot, taper, real, profile, footprint, wall })), facts: current.facts })}` },
+      ...photos.map((url) => ({ type: 'image_url', image_url: { url } })),
+      ...views.map((v) => ({ type: 'image_url', image_url: { url: v.url } })),
+    ];
+  }
   const body = (model, effort) => ({ model, reasoning_effort: effort, max_tokens: 32768, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: HOLO_RULES }, { role: 'user', content }] });
   // a careful design: the stronger Flash model, thinking it through; the lighter model if that one isn't available
-  let g = await gemini('/chat/completions', body(k.designModel || 'gemini-flash-latest', 'medium'), 120000, { hedge: false });
-  if (!g.ok && g.status !== 401) g = await gemini('/chat/completions', body(k.geminiModel, 'low'), 60000, { hedge: false });
+  // the stronger model, thinking hard; when Google says it's busy, wait and try again (accuracy matters more than speed here)
+  let g;
+  for (const wait of [0, 5000, 12000, 25000, 40000]) {
+    if (wait) await new Promise((ok) => setTimeout(ok, wait));
+    g = await gemini('/chat/completions', body(k.designModel || 'gemini-flash-latest', views ? 'medium' : 'high'), 330000, { hedge: false });
+    if (g.ok || ![0, 429, 500, 503].includes(g.status)) break;
+  }
+  if (!g.ok && views) throw new LocalError(g.status || 502, 'The check could not run just now.'); // a check that can't run keeps the design as it is
+  if (!g.ok && g.status !== 401) g = await gemini('/chat/completions', body(k.geminiModel, 'high'), 120000, { hedge: false }); // the lighter model, as a last resort
   if (!g.ok) throw new LocalError(g.status || 502, `I couldn't design that hologram just now (${geminiWhy(g.text)}).`);
   const raw = g.json.choices?.[0]?.message?.content || '';
   let spec;
