@@ -184,7 +184,7 @@ export class Voice {
       const r = await api('/api/tts/ticket', { method: 'POST', body: { text: t } });
       if (r.browser) return { browser: true };
       const el = new Audio();
-      el.preload = 'auto';
+      el.preload = 'auto'; el.volume = typeof prefs.voiceVolume === 'number' ? prefs.voiceVolume : 1; // the VOICE fader
       el.src = String(await r.url).replace(/^\//, ''); // headset-only mode may hand back a URL that is still being made
       token.elements.push(el);
       return { el };
@@ -219,7 +219,7 @@ export class Voice {
   browserSpeak(text, token = { cancelled: false }) {
     return new Promise((resolve) => {
       if (!window.speechSynthesis) { resolve(); return; }
-      const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g, ''));
+      const u = new SpeechSynthesisUtterance(text.replace(/[*_#`]/g, '')); u.volume = typeof prefs.voiceVolume === 'number' ? prefs.voiceVolume : 1;
       u.rate = 1.02; u.pitch = 0.95;
       const v = speechSynthesis.getVoices().find((x) => /en-GB/i.test(x.lang) && /male|daniel|george|arthur/i.test(x.name)) || speechSynthesis.getVoices().find((x) => /^en/i.test(x.lang));
       if (v) u.voice = v;
