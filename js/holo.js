@@ -43,14 +43,14 @@ void main(){
   gl_Position = projectionMatrix * mv;
   float on = uMorph > 0.5 ? 1.0 : mix(1.0, 0.0, step(a, 0.001)) * mix(0.25, 1.0, a) * (1.0 + (1.0 - a) * step(0.001, a) * 1.2);
   float band = smoothstep(0.045, 0.0, abs(uReveal - h)) * step(uReveal, 1.02);
-  float tw = 0.72 + 0.28 * sin(uTime * (1.3 + aRand.x * 2.7) + aRand.y * 40.0);
+  float tw = 0.88 + 0.12 * sin(uTime * (1.3 + aRand.x * 2.7) + aRand.y * 40.0); // a gentle shimmer that doesn't blur the shape
   float lum = dot(aCol, vec3(0.3, 0.55, 0.15));
   vec3 warm = mix(uWarm, uWarm2, uGrad * clamp(h, 0.0, 1.0)) * mix(0.78, 1.18, aRand.y) * mix(1.0, 0.3 + 1.1 * lum, uPhoto); // a photo keeps its light and shade
   vec3 c = mix(warm, aCol * 1.05, uTrue);
   c = mix(c, vec3(1.0, 0.95, 0.82), band * 0.85 + uSel * 0.45);
   vCol = c * uBright;
   vA = on * tw * uOpacity * uAlpha * uDots * (0.85 + uHover * 0.5 + uSel * 0.5);
-  gl_PointSize = uDot * (0.65 + aRand.x * 0.7) * (1.0 + band * 1.6 + uSel * 0.3) * uPixel / -mv.z;
+  gl_PointSize = max(1.5, uDot * (0.8 + aRand.x * 0.4) * (1.0 + band * 1.6 + uSel * 0.3) * uPixel / -mv.z);
 }`;
 const PT_FRAG = /* glsl */ `
 varying vec3 vCol;
@@ -58,7 +58,7 @@ varying float vA;
 void main(){
   float r = length(gl_PointCoord - 0.5);
   if (r > 0.5) discard;
-  gl_FragColor = vec4(vCol, vA * smoothstep(0.5, 0.05, r));
+  gl_FragColor = vec4(vCol * (1.0 + 0.15 * smoothstep(0.25, 0.0, r)), vA * 0.4 * smoothstep(0.5, 0.38, r)); // a crisp dot, not a soft blur; dimmer each, since there are more of them (so the light adds up the same and nothing burns out to white)
 }`;
 const LINE_VERT = /* glsl */ `
 uniform mat4 uHostInv;
@@ -76,7 +76,7 @@ void main(){
   if (vH > uReveal || uGather < 0.6) discard;
   vec3 col = mix(mix(uWarm, uWarm2, uGrad * clamp(vH, 0.0, 1.0)), uReal, uTrue);
   col = mix(col, vec3(1.0, 0.95, 0.8), uSel * 0.6);
-  gl_FragColor = vec4(col * uBright, (0.8 + 0.2 * sin(uTime * 3.0 + vH * 40.0)) * uOpacity * uLines * uAlpha * smoothstep(0.6, 1.0, uGather));
+  gl_FragColor = vec4(col * uBright, (0.9 + 0.1 * sin(uTime * 3.0 + vH * 40.0)) * uOpacity * uLines * 1.15 * uAlpha * smoothstep(0.6, 1.0, uGather)); // edges a little stronger: a sharper outline
 }`;
 
 function geometryFor(part) {
@@ -282,7 +282,7 @@ export const builtIn = (name) => LANDMARKS.find((l) => l.re.test(String(name).tr
 
 // ------------------------------------------------------------------ the hologram
 const _box = new THREE.Box3(), _v = new THREE.Vector3(), _c = new THREE.Vector3();
-const BUDGET_MIN = 26000, BUDGET_MAX = 70000; // dots per hologram: more for detailed models, still light for the headset
+const BUDGET_MIN = 42000, BUDGET_MAX = 110000; // dots per hologram: more for detailed models, still light for the headset
 const budgetFor = (n) => Math.min(BUDGET_MAX, BUDGET_MIN + n * 350);
 
 /**
@@ -331,7 +331,7 @@ export class Hologram {
     this.height = height;
     this.shared = {
       uTime: { value: 0 }, uReveal: { value: 0 }, uHostInv: { value: new THREE.Matrix4() }, uTrue: { value: 0 }, uBright: { value: 1 },
-      uDot: { value: 0.0042 }, uPixel: { value: 1000 }, uWarm: { value: WARM_RGB.clone() }, uDots: { value: 1 }, uLines: { value: 0.3 }, uPhoto: { value: 0 },
+      uDot: { value: 0.0033 }, uPixel: { value: 1000 }, uWarm: { value: WARM_RGB.clone() }, uDots: { value: 1 }, uLines: { value: 0.3 }, uPhoto: { value: 0 },
       uGather: { value: 0 }, uMorph: { value: 0 }, uSpread: { value: 0.25 }, uHost: { value: new THREE.Matrix4() },
       uWarm2: { value: WARM_RGB.clone() }, uGrad: { value: 0 }, uAlpha: { value: 1 },
     };
@@ -669,9 +669,9 @@ export class Hologram {
     if (whole < 1) { try { const c = document.createElement('canvas'), k = Math.min(1, 384 / Math.max(canvas.width, canvas.height)); c.width = canvas.width * k; c.height = canvas.height * k; c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height); this.snapshot = c.toDataURL('image/jpeg', 0.8); } catch { this.snapshot = null; } }
     const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
     const bw = box.x1 - box.x0 + 1, bh = box.y1 - box.y0 + 1;
-    // a grid over the person, about 9000 cells inside them
+    // a grid over the person, about 15000 cells inside them
     let area = 0; for (let i = 0; i < mask.length; i++) area += mask[i];
-    const step = Math.max(1, Math.sqrt(area / 9000));
+    const step = Math.max(1, Math.sqrt(area / 15000));
     const gw = Math.ceil(bw / step), gh = Math.ceil(bh / step);
     const inside = new Uint8Array(gw * gh), dist = new Float32Array(gw * gh);
     for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
@@ -846,7 +846,7 @@ export class Hologram {
     S.uDots.value += (1 - 0.88 * this.wire - S.uDots.value) * ease(6);
     S.uLines.value += (0.3 + 0.7 * this.wire - S.uLines.value) * ease(6);
     S.uBright.value += (this.bright - S.uBright.value) * ease(8);
-    S.uDot.value = 0.0042 * this.dot * Math.max(1, (this.height * this.sizeShown) / 0.43); // bigger holograms (life size) get bigger dots, so they stay solid
+    S.uDot.value = 0.0033 * this.dot * Math.max(1, (this.height * this.sizeShown) / 0.43); // bigger holograms (life size) get bigger dots, so they stay solid
     if (this.autoSpin) this.yaw = (this.yaw + dt * 0.25) % (Math.PI * 2);
     let d = this.yaw - this.yawShown; d = Math.atan2(Math.sin(d), Math.cos(d));
     this.yawShown += d * ease(6);
