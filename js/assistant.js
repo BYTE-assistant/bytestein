@@ -10,7 +10,7 @@ import * as calendar from './calendar.js';
 import * as timers from './timers.js';
 import * as calls from './calls.js';
 import * as lock from './voicelock.js';
-import { keys as localKeys, subjectSpecs, visibleFraction, designCircuit, writeSketch, designModel, saveMade, shopParts, shopPick, shopSheet } from './local.js';
+import { keys as localKeys, subjectSpecs, visibleFraction, designCircuit, writeSketch, designModel, saveMade, shopParts, shopPick, shopSheet, researchReport, writeStory, illustrateStory, conversationSlides } from './local.js';
 import { catalogues, labParts, priceList, usd, SHOPS } from './shop.js';
 import { newModel, applyOps, cleanShape, COLOURS as MODEL_COLOURS, DENSITY } from './modeller.js';
 import { lookup, factsFrom, imageData } from './media.js';
@@ -43,7 +43,12 @@ export class Assistant {
   get title() { return state.caps?.userTitle || 'Mahdi Sir'; }
 
   // Voice-only mode: Byte's answers are heard, not read. The status line (LISTENING, THINKING…) still shows.
-  caption(text, role = 'assistant') { set({ caption: prefs.voiceOnly ? '' : text, captionRole: role }); }
+  caption(text, role = 'assistant') {
+    set({ caption: prefs.voiceOnly ? '' : text, captionRole: role });
+    // everything said, kept on the headset (last 300 lines) so a conversation can become a presentation
+    if (text && text.length > 2) { const L = this.log(); const last = L.at(-1); if (!last || last.text !== text) { L.push({ role, text: String(text).slice(0, 1500), ts: Date.now() }); try { localStorage.setItem('bytestein.log', JSON.stringify(L.slice(-300))); } catch { /* full */ } } }
+  }
+  log() { if (!this._log) { try { this._log = JSON.parse(localStorage.getItem('bytestein.log')) || []; } catch { this._log = []; } } if (this._log.length > 300) this._log.splice(0, this._log.length - 300); return this._log; }
 
   // ------------------------------------------------------------ entry points
   async onUtterance(text, err) {
@@ -53,6 +58,7 @@ export class Assistant {
     }
     text = text.trim();
     if (!text) return;
+    if (this.storyRun && !/^(?:continue|carry on|go on|keep going|resume)/i.test(text.replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/i, ''))) this.storyRun.stopped = true; // anything said stops a story
 
       // Asleep: the ONLY thing that wakes BYTESTEIN is "Good morning, Bytestein". Everything else is ignored.
     if (state.sleep) {
@@ -94,6 +100,7 @@ export class Assistant {
     if (RE.stop.test(command) && (state.assistant === 'speaking' || !music.active())) { this.voice.stopSpeaking(); return; }
     if (await this.panelsCommand(command)) return; // "spawn the panels" / "hide the panels"
     if (await this.perfCommand(command)) return; // "how is the system doing", "lower the detail", "bring back what I closed"
+    if (await this.writingCommand(command)) return; // research reports, stories, conversation → slides
     if (await this.shopCommand(command)) return; // shopping lists with real prices: "what would this circuit cost?"
     if (this.focus === 'model' && await this.modelCommand(command)) return; // 3D modelling: "make a cube", "round the edges", "make it hollow"
     if (await this.labCommand(command)) return; // the electronics lab: "open the electronics lab", "add a red LED", "why isn't it lit?"
@@ -603,6 +610,67 @@ export class Assistant {
     finally { this.status(''); }
     return true;
   }
+  // ------------------------------------------------------------ research, stories, conversation → slides
+  async writingCommand(command) {
+    const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
+    const say = async (m) => { this.caption(m); await this.voice.speak(m); };
+    const progress = (m) => this.status(m);
+    // research report
+    let m = command.replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/i, '').match(/^(?:please )?(?:research|do (?:some |a )?research (?:on|about|into)|write (?:me )?(?:a )?(?:research )?report (?:on|about)|make (?:me )?a (?:research )?report (?:on|about)|prepare (?:a )?(?:research )?report (?:on|about)|investigate|look into)\s+(.{3,})$/i);
+    if (m) {
+      this.caption(command, 'user'); await say(`Researching ${m[1]}, ${this.title}. I'll read the sources properly; this takes about a minute.`);
+      try {
+        const r = await researchReport({ topic: m[1], progress });
+        this.ui.notifyFiles?.([r.file]);
+        await say(`${r.summary} The full report, with every fact cited to its source, is in Documents as ${r.file.path.split('/').pop()}. I used ${r.sources.length} Wikipedia articles, including ${r.sources.slice(0, 3).map((x) => x.title).join(', ')}.`);
+      } catch (e) { await say(e.message || `The research didn't come through, ${this.title}.`); }
+      finally { this.status(''); }
+      return true;
+    }
+    // conversation → presentation
+    if (/\b(?:turn|make|convert|put|create|build)\b.*\b(?:conversation|chat|discussion|what we (?:said|talked about|discussed)|our talk)\b.*\b(?:presentation|slides?|powerpoint|deck)\b|\b(?:presentation|slides|powerpoint|deck)\b.*\b(?:of|from|about|on) (?:our|this|the|today'?s) (?:conversation|chat|discussion|talk)\b/.test(c)) {
+      this.caption(command, 'user');
+      const today = /\btoday\b/.test(c), since = today ? new Date().setHours(0, 0, 0, 0) : Date.now() - 3 * 3600000;
+      const all = this.log().filter((l) => l.ts >= since && l.role !== 'story' && l.text !== command && !/^(?:turn|make|convert)/i.test(l.text));
+      // this conversation: from the last half-hour pause, unless he said today
+      let start = 0; if (!today) for (let i = 1; i < all.length; i++) if (all[i].ts - all[i - 1].ts > 1800000) start = i;
+      const log = all.slice(start);
+      if (log.filter((l) => l.role === 'user').length < 2) { await say(`We haven't talked enough yet for a presentation, ${this.title}.`); return true; }
+      await say(`Turning ${today ? "today's" : 'our'} conversation into slides, ${this.title}.`);
+      this.status('Making the slides…');
+      try { const r = await conversationSlides({ log, request: command }); this.ui.notifyFiles?.([r]); await say(`Done: “${r.title}”, ${r.slides || 'several'} slides, only from what we said. It's in Presentations, ${this.title}.`); }
+      catch (e) { await say(e.message || `I couldn't make the slides just now, ${this.title}.`); }
+      finally { this.status(''); }
+      return true;
+    }
+    // stories
+    if (this.storyRun && /^(?:continue|carry on|go on|keep going|resume)(?: the story| with the story| reading)?$/.test(c)) { this.caption(command, 'user'); await this.tellStory(this.storyRun.story, this.storyRun.i); return true; }
+    if (/^(?:illustrate (?:it|the story|that(?: story)?)|make (?:it|the story|that) (?:into )?a picture ?book|draw (?:the|that) story|add (?:pictures|illustrations) to (?:it|the story))$/.test(c) && this.lastStory) {
+      this.caption(command, 'user'); await say(`Painting ${this.lastStory.scenes.length} scenes, ${this.title}. The free picture service makes one every 45 seconds or so, so give me a few minutes.`);
+      try { const made = await illustrateStory(this.lastStory, progress); this.ui.notifyFiles?.(made.map((x) => ({ path: x.path }))); await say(`${made.length} illustrations are in Photos, ${this.title}${this.lastStory.real ? '. They are paintings, not photographs of what happened' : ''}.`); }
+      catch (e) { await say(e.message || `The pictures didn't come through, ${this.title}.`); }
+      finally { this.status(''); }
+      return true;
+    }
+    if (/\b(?:tell|read|write|make up|give)(?: me| us)? (?:a |another |the |one more )?(?:\w+ ){0,3}stor(?:y|ies)\b|^(?:a |another )?(?:\w+ )?story (?:about|of) /.test(c) && !/\b(?:instagram|insta|stories app)\b/.test(c)) {
+      this.caption(command, 'user'); this.status('Writing the story…');
+      try { const st = await writeStory({ request: command }); this.lastStory = st; this.status(''); this.ui.notifyFiles?.([st.file]); await this.tellStory(st, 0); }
+      catch (e) { this.status(''); await say(e.message || `The story didn't come out, ${this.title}.`); }
+      return true;
+    }
+    return false;
+  }
+  /** Tell a story paragraph by paragraph; anything said stops it, “carry on” goes on from there. */
+  async tellStory(story, from = 0) {
+    const run = { story, i: from, stopped: false }; this.storyRun = run;
+    if (from === 0) { const intro = `${story.title}.${story.real ? ' A true story, from the sources.' : ''}`; this.caption(intro); await this.voice.speak(intro); }
+    for (let i = from; i < story.parts.length; i++) {
+      if (run.stopped) { run.i = i; return; }
+      run.i = i; this.caption(story.parts[i], 'story'); await this.voice.speak(story.parts[i]);
+    }
+    if (!run.stopped) { this.storyRun = null; const end = `The end. It's in Documents if you'd like it again, ${this.title}; say “illustrate it” for pictures.`; this.caption(end); await this.voice.speak(end); }
+  }
+
   // ------------------------------------------------------------ shopping lists
   async shopCommand(command) {
     const c = command.toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:hey |ok |okay )?byte(?:stein)?,?\s*/, '').trim();
@@ -1459,13 +1527,14 @@ export class Assistant {
 
   onBargeIn() {
     this.abort?.abort();
+    if (this.storyRun) this.storyRun.stopped = true;
     this.openConversation(9000);
     this.status('Listening…', 1500);
   }
 
   /** Push-to-talk / tap on the sphere. */
   tap() {
-    if (state.caps && !state.caps.ai) { this.status('ADD YOUR GROQ KEY IN SETTINGS → KEYS', 5000); return; }
+    if (state.caps && !state.caps.ai) { this.status('ADD YOUR GEMINI KEY IN SETTINGS → KEYS', 5000); return; }
     if (state.sleep) { this.status('SLEEP MODE · SAY “GOOD MORNING, BYTESTEIN”', 4000); return; }
     if (state.assistant === 'speaking') { this.voice.stopSpeaking(); }
     this.openConversation(9000);
